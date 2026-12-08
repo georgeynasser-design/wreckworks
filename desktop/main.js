@@ -7,7 +7,7 @@
 //   - while running it checks again every few minutes and offers "Restart to update" when a new version lands;
 //   - with no network it starts the newest copy it has (or the one bundled with the installer).
 // So publishing an update means building dist/ and putting it on the host; no one reinstalls anything.
-const {app, BrowserWindow, protocol, ipcMain, dialog, shell, net} = require('electron');
+const {app, BrowserWindow, protocol, ipcMain, dialog, shell, net, screen, clipboard} = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const fss = require('node:fs');
@@ -117,12 +117,36 @@ function serve(req) {
   return new Response(fss.readFileSync(file), {headers: {'content-type': TYPES[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-store'}});
 }
 
+// window size, position and fullscreen are remembered between launches
+const WIN_FILE = () => path.join(app.getPath('userData'), 'window.json');
+function loadBounds() {
+  try {
+    const b = JSON.parse(fss.readFileSync(WIN_FILE(), 'utf8'));
+    if (!b || !(b.width >= 800 && b.height >= 520)) return {};
+    // only reuse the position if it is still on a connected screen
+    const onScreen = screen.getAllDisplays().some(d => b.x >= d.workArea.x - 50 && b.y >= d.workArea.y - 50 && b.x < d.workArea.x + d.workArea.width - 100 && b.y < d.workArea.y + d.workArea.height - 100);
+    return onScreen ? b : {width: b.width, height: b.height, maximized: b.maximized, fullscreen: b.fullscreen};
+  } catch (e) { return {}; }
+}
+function saveBounds() {
+  if (!win || win.isDestroyed()) return;
+  const b = win.getNormalBounds();
+  try { fss.writeFileSync(WIN_FILE(), JSON.stringify({x: b.x, y: b.y, width: b.width, height: b.height, maximized: win.isMaximized(), fullscreen: win.isFullScreen()})); } catch (e) {}
+}
+
 function createWindow() {
+  const B = loadBounds();
   win = new BrowserWindow({
-    width: 1400, height: 860, minWidth: 800, minHeight: 520, title: 'Wreckworks', backgroundColor: '#0d1115', autoHideMenuBar: true, show: false,
+    x: B.x, y: B.y, width: B.width || 1400, height: B.height || 860, minWidth: 800, minHeight: 520, title: 'Wreckworks', backgroundColor: '#0d1115', autoHideMenuBar: true, show: false,
+    icon: path.join(__dirname, 'icon.png'),
     webPreferences: {preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false},
   });
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => { if (B.maximized) win.maximize(); if (B.fullscreen) win.setFullScreen(true); win.show(); });
+  win.on('close', saveBounds);
+  // F11 toggles fullscreen (the game itself uses most other keys)
+  win.webContents.on('before-input-event', (e, input) => {
+    if (input.type === 'keyDown' && input.key === 'F11') { e.preventDefault(); win.setFullScreen(!win.isFullScreen()); }
+  });
   // the game lives at app://wreckworks/; anything else opens in the player's browser (https only)
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('app://wreckworks/')) { e.preventDefault(); if (url.startsWith('https://')) shell.openExternal(url); } });
   win.webContents.setWindowOpenHandler(({url}) => { if (url.startsWith('https://')) shell.openExternal(url); return {action: 'deny'}; });
@@ -138,7 +162,16 @@ function selfTest(seconds) {
     try {
       out.page = await win.webContents.executeJavaScript(`({version: document.querySelector('meta[name=wreckworks-version]')?.content,
         status: document.getElementById('nStatus')?.textContent, players: document.getElementById('nPlayers')?.innerText,
-        log: document.getElementById('nLog')?.innerText, updateBanner: !!document.getElementById('wwUpdate'), errors: window.__wwErrors || []})`);
+        log: document.getElementById('nLog')?.innerText, updateBanner: !!document.getElementById('wwUpdate'), appPanel: document.querySelector('#sheet > div')?.innerText, errors: window.__wwErrors || []})`);
+      // WRECKWORKS_SELFTEST_IMPORT=<backup file>: press Paste backup with that file on the clipboard (the clipboard is put back after)
+      if (process.env.WRECKWORKS_SELFTEST_IMPORT) {
+        const before = String(await clipboard.readText() || '');
+        await clipboard.writeText(fss.readFileSync(process.env.WRECKWORKS_SELFTEST_IMPORT, 'utf8'));
+        await win.webContents.executeJavaScript(`[...document.querySelectorAll('#garage button')].find(b => b.textContent === 'Paste backup').click()`);
+        await new Promise(r => setTimeout(r, 1500));
+        await clipboard.writeText(before);
+        out.imported = await win.webContents.executeJavaScript(`({code: document.getElementById('gCode')?.value.slice(0, 40), garage: document.getElementById('gList')?.innerText, toast: document.getElementById('toast')?.textContent})`);
+      }
       if (out.page.updateBanner) {   // press "Restart now" and see which version comes up
         await win.webContents.executeJavaScript(`document.querySelector('#wwUpdate button').click()`);
         await new Promise(r => setTimeout(r, 5000));
@@ -157,6 +190,15 @@ async function checkLater() {
   } catch (e) { console.warn('[update]', e.message); }
 }
 
+ipcMain.handle('app-info', () => ({app: app.getVersion(), game: active && active.manifest.version, build: active && active.manifest.build, builtAt: active && active.manifest.builtAt, pending: pending && pending.manifest.version}));
+// "Check for updates" in Settings: returns 'ready' (banner shown), 'latest', or 'offline'
+ipcMain.handle('check-update', async () => {
+  try { const u = await downloadUpdate(30000); if (u) { pending = u; win.webContents.send('update-ready', u.manifest.version); return 'ready'; } return pending ? 'ready' : 'latest'; }
+  catch (e) { return 'offline'; }
+});
+// only for the Garage's Paste backup button, and only when pressed; capped so a huge clipboard can't stall the page
+// (clipboard reads are asynchronous in this Electron version; await works either way)
+ipcMain.handle('read-clipboard', async e => win && !win.isDestroyed() && e.sender.id === win.webContents.id ? String(await clipboard.readText() || '').slice(0, 50e6) : '');
 ipcMain.handle('restart-to-update', () => { if (pending) { active = pending; pending = null; win.loadURL('app://wreckworks/index.html'); } });
 ipcMain.handle('save-file', async (e, name, data) => {
   if (typeof name !== 'string' || typeof data !== 'string' || data.length > 50e6) return 'error';
@@ -166,7 +208,13 @@ ipcMain.handle('save-file', async (e, name, data) => {
   return 'saved';
 });
 
+// one copy at a time (a second launch brings the first window forward); separate profiles may run side by side
+const gotLock = !!process.env.WRECKWORKS_PROFILE || app.requestSingleInstanceLock();
+if (!gotLock) app.quit();
+app.on('second-instance', () => { if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.focus(); } });
+
 app.whenReady().then(async () => {
+  if (!gotLock) return;
   await fs.mkdir(CACHE(), {recursive: true});
   active = await pickActive();
   // a quick look for an update before the first window, so most players start on the newest game

@@ -5,20 +5,30 @@
 // over direct WebRTC connections between players. Players find each other through public Nostr relays
 // (via Trystero), so there is no server of our own to run.
 //
+// Reliability, without a server:
+//   - matchmaking uses 8 relays at once, so a few being down changes nothing;
+//   - the scale() plugin routes through other players when two players can't connect directly
+//     (strict home or mobile networks), so one blocked pair doesn't split the room;
+//   - the relay and peer health is watched: the game shows "connecting" when no relay is reachable
+//     and nobody is connected, and each player's ping and route are passed on for the players list.
+//
 // It also answers claude.use('downloads') with a real save dialog in the desktop app, and returns null for
 // everything else (db, user, permissions), which the game already handles: saves stay on this device.
-import {joinRoom} from 'trystero';
+import {joinRoom, scale, getRelaySockets} from 'trystero';
 
 // Bump PROTOCOL whenever a game update changes what players send each other. Players on different protocol
 // numbers land in different rooms, so an old copy never misreads a new one.
 const PROTOCOL = 1;
 const APP_ID = 'wreckworks-p2p-v' + PROTOCOL;
+const RELAYS = 8;                 // how many matchmaking relays to use at once (of Trystero's public list)
+const MAX_USERS = 16;             // a full mesh gets heavy past this; the game is best at 8 or fewer
 const MAX_MSG = 64 * 1024;        // the game keeps presence under ~4 KB; anything far bigger is not from a real copy
 // Leaving is normally seen at once (the connection closes). This only catches a peer whose connection hangs
 // without closing. It is long because a browser tab in the background may run its timers only once a minute,
 // and a player who switched tabs for a moment must not be dropped; the heartbeat keeps a quiet tab alive.
 const STALE_MS = 180000;
 const HEARTBEAT_MS = 10000;
+const HEALTH_MS = 3000;           // how often to measure ping and relay health
 const NOTIFY_MS = 16;             // coalesce bursts of incoming updates into one onPeers call per frame
 
 const isObj = x => !!x && typeof x === 'object' && !Array.isArray(x);
@@ -30,19 +40,30 @@ function merge(base, patch) {
   return out;
 }
 
+function openRelays() {
+  let open = 0, total = 0;
+  try { for (const ws of Object.values(getRelaySockets())) { total++; if (ws && ws.readyState === 1) open++; } } catch (e) {}
+  return {open, total};
+}
+
 function makeChannel(roomId) {
-  const room = joinRoom({appId: APP_ID}, roomId);
+  const room = joinRoom({appId: APP_ID, maxUsers: MAX_USERS, relayConfig: {redundancy: RELAYS}, use: [scale()]}, roomId);
   const pres = room.makeAction('pres');
-  const peers = new Map();          // peerId -> {presence, at}
+  const peers = new Map();          // peerId -> {presence, at, ping, direct}
   const peerSubs = new Set(), connSubs = new Set();
-  let mine = {}, selfId = '', connected = false, left = false, notifyT = 0, lastSent = 0;
+  let mine = {}, selfId = '', connected = false, left = false, notifyT = 0, lastSent = 0, full = false;
 
   room.getSelf().then(s => { selfId = s.peerId; notify(); }).catch(() => {});
-  Promise.resolve(room.ready).then(() => { if (!left) { connected = true; for (const f of connSubs) try { f(true); } catch (e) {} } }).catch(() => {});
+  room.onError(e => { if (e && e.code === 'room-full') full = true; });
 
+  function setConnected(c) {
+    if (c === connected || left) return;
+    connected = c;
+    for (const f of connSubs) try { f(c); } catch (e) {}
+  }
   function snapshot() {
     const list = [{peer: selfId || 'me', sameTab: true, presence: mine, guest: false}];
-    for (const [id, p] of peers) list.push({peer: id, sameTab: false, presence: p.presence, guest: false});
+    for (const [id, p] of peers) list.push({peer: id, sameTab: false, presence: p.presence, guest: false, ping: p.ping, direct: p.direct});
     return {peers: list};
   }
   function notify() {
@@ -58,24 +79,40 @@ function makeChannel(roomId) {
       try { obj = JSON.parse(data); } catch (e) { return; }
     }
     if (!isObj(obj)) return;
-    peers.set(ctx.peerId.slice(0, 80), {presence: obj, at: Date.now()});
+    const id = ctx.peerId.slice(0, 80), old = peers.get(id);
+    peers.set(id, {presence: obj, at: Date.now(), ping: old ? old.ping : undefined, direct: old ? old.direct : undefined});
     notify();
   });
   room.onPeerJoin(ctx => {
     // a newcomer gets my current state straight away instead of waiting for my next update
     if (Object.keys(mine).length) pres.send(JSON.stringify(mine), {target: ctx.peerId}).catch(() => {});
+    setConnected(true);
   });
   room.onPeerLeave(ctx => { if (peers.delete(ctx.peerId)) notify(); });
-  const sweep = setInterval(() => {
-    const now = Date.now(); let gone = false;
-    for (const [id, p] of peers) if (now - p.at > STALE_MS) { peers.delete(id); gone = true; }
-    if (gone) notify();
+
+  // health: relay reachability, each player's ping and whether we reach them directly or through someone
+  const health = setInterval(async () => {
+    if (left) return;
+    const now = Date.now(); let changed = false;
+    for (const [id, p] of peers) if (now - p.at > STALE_MS) { peers.delete(id); changed = true; }
     if (now - lastSent > HEARTBEAT_MS && Object.keys(mine).length) { lastSent = now; pres.send(JSON.stringify(mine)).catch(() => {}); }
-  }, 5000);
+    let info = {};
+    try { info = room.getPeers() || {}; } catch (e) {}
+    for (const [id, p] of peers) {
+      const d = info[id] ? !!info[id].direct : undefined;
+      if (d !== p.direct) { p.direct = d; changed = true; }
+      room.ping(id).then(ms => { const q = peers.get(id); if (q && typeof ms === 'number' && isFinite(ms)) { const r = Math.round(ms); if (r !== q.ping) { q.ping = r; notify(); } } }).catch(() => {});
+    }
+    if (changed) notify();
+    setConnected(openRelays().open > 0 || peers.size > 0);
+  }, HEALTH_MS);
+  // first health check soon after start, so "Online" shows as soon as a relay answers
+  setTimeout(() => setConnected(openRelays().open > 0 || peers.size > 0), 1200);
 
   return {
     connected: () => connected && !left,
     peers: () => snapshot().peers,
+    full: () => full,
     presence(patch) {
       if (left) return Promise.resolve();
       mine = merge(mine, patch);
@@ -90,7 +127,7 @@ function makeChannel(roomId) {
     emit() { return Promise.resolve(); },
     on() { return () => {}; },
     async leave() {
-      if (left) return; left = true; connected = false; clearInterval(sweep); clearTimeout(notifyT);
+      if (left) return; left = true; connected = false; clearInterval(health); clearTimeout(notifyT);
       peers.clear(); peerSubs.clear(); connSubs.clear();
       await room.leave().catch(() => {});
     },
@@ -131,6 +168,7 @@ const downloads = {
 
 if (!window.claude) {
   let roomApi = null;
+  window.wreckworksNet = {relays: openRelays, protocol: PROTOCOL};
   window.claude = Object.freeze({
     use(name) {
       if (name === 'room') { if (!roomApi) roomApi = makeRoomApi(); return Promise.resolve(roomApi); }

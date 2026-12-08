@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1d252d"/><stop offset="1" stop-color="#0d1115"/></linearGradient>
+    <linearGradient id="w" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd27a"/><stop offset="1" stop-color="#ff9d14"/></linearGradient>
+    <pattern id="haz" width="96" height="96" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="96" height="96" fill="#0d1115"/><rect width="48" height="96" fill="#ffb02e"/>
+    </pattern>
+    <clipPath id="sq"><rect x="64" y="64" width="896" height="896" rx="200"/></clipPath>
+  </defs>
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="url(#bg)"/>
+  <g clip-path="url(#sq)">
+    <rect x="0" y="742" width="1024" height="230" fill="url(#haz)"/>
+    <rect x="0" y="730" width="1024" height="14" fill="#0d1115"/>
+  </g>
+  <!-- the W: heavy, condensed, slightly bent, like a crumpled steel beam -->
+  <path d="M190 230 L330 230 L398 520 L462 300 L562 300 L626 520 L694 230 L834 230 L702 680 L586 680 L512 448 L438 680 L322 680 Z"
+        fill="url(#w)" stroke="#0d1115" stroke-width="18" stroke-linejoin="round"/>
+  <!-- rivets -->
+  <g fill="#0d1115" opacity=".55"><circle cx="262" cy="270" r="14"/><circle cx="762" cy="270" r="14"/><circle cx="512" cy="340" r="14"/></g>
+  <!-- a crack through the right arm -->
+  <path d="M700 360 L664 420 L690 440 L650 520" fill="none" stroke="#0d1115" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="6"/>
+</svg>

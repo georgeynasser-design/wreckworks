@@ -6,15 +6,21 @@ The Wreckworks game as a desktop app for Windows, macOS and Linux. It has peer-t
 
 | Piece | What it is |
 |---|---|
-| `game/index.html` | The game. It's the same file as the Claude artifact, unchanged. |
+| `game/index.html` | The game: the Claude artifact's file plus a few lines that show each player's ping in Play online. It still runs as an artifact. |
 | `net/host-shim.js` | Takes the place of Claude's multiplayer channel. Players connect directly to each other over WebRTC and find each other through public Nostr relays (the [Trystero](https://github.com/dmotz/trystero) library). There's no server of your own to run. |
 | `scripts/build.mjs` | Builds `dist/`: the game with three.js bundled locally, the network shim loaded first, and a `version.json` listing a SHA-256 for every file. |
 | `desktop/` | The Electron app. It runs the newest copy of the game it has on disk, checks the update host at launch and every 5 minutes, and verifies each downloaded file against `version.json` before using it. |
 | `.github/workflows/` | **publish-game:** each push to `main` puts `dist/` on GitHub Pages. **release-apps:** a `v*` tag builds the installers. |
 
+## For players
+
+- **Bring your builds from Wreckworks on Claude:** in the Claude version, open Garage and press **Back up all**. In the desktop app, open Garage and press **Paste backup**, or drop the backup file on the window. It merges your builds, engines, wings, guns, rotors and best times in, and replaces nothing.
+- **Multiplayer:** Play online lists every player with their ping. "via another player" means the two of you couldn't connect directly, so your data goes through someone else in the room.
+- **F11** switches fullscreen. Settings → App shows the version and has a **Check for updates** button.
+
 ## Shipping a game update (the everyday case)
 
-1. Change `game/index.html`. You can also copy it back from the artifact, since it's the same file.
+1. Change `game/index.html`. If you change the artifact instead, copy its file over this one and keep the ping lines (search for `R.ping`).
 2. Commit and push to `main`.
 
 GitHub Pages has the new version about a minute later. After that:
@@ -66,7 +72,7 @@ WRECKWORKS_PROFILE=p2 npx electron .
 
 ## Known limits
 
-- **Some networks block direct connections** (strict corporate or mobile-carrier networks). Those players can't connect to some others. The fix is a TURN relay (`turnConfig` in `net/host-shim.js`), which is a small paid or self-hosted server.
+- **Some networks block direct connections** (strict corporate or mobile-carrier networks). In a room with other players, the game routes around this through another player. Two players alone on such networks still can't connect. The fix for that is a TURN relay (`turnConfig` in `net/host-shim.js`), which is a small paid or self-hosted server.
 - **Room size:** every player connects to every other player, so rooms work best at about 8 players or fewer.
 - **Room codes aren't passwords.** Anyone using the same code joins the room.
 - **Unsigned installers:** Windows SmartScreen and macOS Gatekeeper warn on first launch until you buy code-signing certificates.

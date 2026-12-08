@@ -13560,6 +13560,7 @@ const Net = (function () {
       seen.add(p.peer);
       let R = peers.get(p.peer);
       if (!R) { R = {peer: p.peer, lastEv: -1, lastMsg: -1, tk: -1, ghost: null, recv: 0, spawnLocal: 0, fresh: true}; peers.set(p.peer, R); }
+      R.ping = typeof p.ping === 'number' && isFinite(p.ping) ? Math.max(0, Math.round(p.ping)) : undefined; R.direct = p.direct;
       readPresence(R, p.presence || {}, p.guest);
     }
     for (const [k, R] of peers) if (!seen.has(k)) { dropGhost(R); if (R.tag) R.tag.remove(); peers.delete(k); if (R.name) say('', R.name + ' left'); }
@@ -13749,7 +13750,7 @@ const Net = (function () {
     listDirty = false;
     const el = $('nPlayers'); if (!el) return;
     const rows = [{me: true, name: me.name, col: me.col, sc: H.scene(), st: H.mode(), lap: H.bestLap(), wr: H.wrecked()}].concat([...peers.values()].filter(R => R.name));
-    const sig = H.scene() + '|' + trackPeer + '|' + rows.map(R => [R.name, R.col, R.sc, R.st, R.st === 'run' ? Math.round((R.hp === undefined ? 100 : R.hp) / 10) : 0, R.lap, Math.round((R.wr || 0) / 10)].join(',')).join('|');
+    const sig = H.scene() + '|' + trackPeer + '|' + rows.map(R => [R.name, R.col, R.sc, R.st, R.st === 'run' ? Math.round((R.hp === undefined ? 100 : R.hp) / 10) : 0, R.lap, Math.round((R.wr || 0) / 10), R.ping === undefined ? '' : Math.round(R.ping / 25), R.direct === false ? 'v' : ''].join(',')).join('|');
     if (sig === listSig || performance.now() < panelTouch) { setCount(rows.length); return; }
     listSig = sig;
     el.innerHTML = '';
@@ -13759,7 +13760,8 @@ const Net = (function () {
       const info = document.createElement('div'); info.className = 'pinfo';
       const nm = document.createElement('b'); nm.textContent = R.name + (R.me ? ' (you)' : ''); info.appendChild(nm);
       const sm = document.createElement('small');
-      sm.textContent = (R.sc ? SCENES[R.sc].n : '—') + (R.st === 'run' ? '' : ' · building') + (R.st === 'run' && R.hp !== undefined && R.hp < 100 ? ' · health ' + Math.round(R.hp / 10) * 10 + '%' : '') + (R.lap ? ' · best lap ' + fmtLap(R.lap) : '') + (R.wr ? ' · wrecked ' + R.wr + '%' : '');
+      sm.textContent = (R.sc ? SCENES[R.sc].n : '—') + (R.st === 'run' ? '' : ' · building') + (R.st === 'run' && R.hp !== undefined && R.hp < 100 ? ' · health ' + Math.round(R.hp / 10) * 10 + '%' : '') + (R.lap ? ' · best lap ' + fmtLap(R.lap) : '') + (R.wr ? ' · wrecked ' + R.wr + '%' : '') + (!R.me && R.ping !== undefined ? ' · ' + R.ping + ' ms' : '') + (!R.me && R.direct === false ? ' · via another player' : '');
+      if (!R.me && R.ping !== undefined) sm.style.color = R.ping > 250 ? 'var(--danger)' : R.ping > 120 ? 'var(--amber)' : '';
       info.appendChild(sm); row.appendChild(info);
       if (!R.me && R.peer && R.st === 'run' && R.sc === H.scene()) {
         const tr = document.createElement('button'); tr.className = 'btn' + (trackPeer === R.peer ? ' on' : ''); tr.textContent = trackPeer === R.peer ? 'Tracking' : 'Track';
