@@ -1,0 +1,59 @@
+{
+  "name": "wreckworks",
+  "version": "1.0.0",
+  "description": "Wreckworks: build, drive, fly and wreck vehicles, with peer-to-peer multiplayer.",
+  "main": "desktop/main.js",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "npm run build && electron .",
+    "dist:linux": "npm run build && electron-builder --linux AppImage deb",
+    "dist:win": "npm run build && electron-builder --win nsis",
+    "dist:mac": "npm run build && electron-builder --mac dmg"
+  },
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "three": "0.128.0",
+    "trystero": "0.27.0",
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2"
+  },
+  "private": true,
+  "wreckworks": {
+    "updateUrl": "https://georgeynasser-design.github.io/wreckworks/"
+  },
+  "build": {
+    "appId": "app.wreckworks.desktop",
+    "productName": "Wreckworks",
+    "files": [
+      "desktop/**",
+      "dist/**",
+      "package.json"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Game",
+      "maintainer": "Wreckworks",
+      "syncDesktopName": true
+    },
+    "win": {
+      "target": "nsis"
+    },
+    "mac": {
+      "target": "dmg",
+      "category": "public.app-category.games"
+    },
+    "nsis": {
+      "oneClick": true
+    }
+  },
+  "desktopName": "wreckworks.desktop",
+  "author": "Wreckworks",
+  "homepage": "https://georgeynasser-design.github.io/wreckworks/"
+}

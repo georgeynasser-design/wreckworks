@@ -1,0 +1,42 @@
+# Pushing a tag like v1.0.0 builds the desktop installers for Windows, macOS and Linux and attaches them to a
+# GitHub Release. Only needed when the desktop shell itself changes: game updates go through publish-game.yml.
+name: Release desktop apps
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: dist:linux
+            files: |
+              release/*.AppImage
+              release/*.deb
+          - os: windows-latest
+            target: dist:win
+            files: release/*.exe
+          - os: macos-latest
+            target: dist:mac
+            files: release/*.dmg
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run ${{ matrix.target }}
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          files: ${{ matrix.files }}
