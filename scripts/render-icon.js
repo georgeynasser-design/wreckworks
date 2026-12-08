@@ -21,5 +21,10 @@ app.whenReady().then(async () => {
   const out = nativeImage.createFromBitmap(Buffer.concat(rows), {width: S, height: S});
   fs.writeFileSync(path.join(__dirname, '..', 'desktop', 'icon.png'), out.toPNG());
   console.log('wrote desktop/icon.png', out.getSize());
+  // Linux desktops look icons up by size and ignore 1024 px, so the package also carries the standard sizes
+  const dir = path.join(__dirname, '..', 'desktop', 'icons');
+  fs.mkdirSync(dir, {recursive: true});
+  for (const n of [16, 24, 32, 48, 64, 128, 256, 512]) fs.writeFileSync(path.join(dir, n + 'x' + n + '.png'), out.resize({width: n, height: n, quality: 'best'}).toPNG());
+  console.log('wrote desktop/icons/ (16 to 512 px)');
   app.quit();
 });

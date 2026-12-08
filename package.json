@@ -40,7 +40,8 @@
       ],
       "category": "Game",
       "maintainer": "Wreckworks",
-      "syncDesktopName": true
+      "syncDesktopName": true,
+      "icon": "desktop/icons"
     },
     "win": {
       "target": "nsis"
