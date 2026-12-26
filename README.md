@@ -7,6 +7,7 @@ The Wreckworks game as a desktop app for Windows, macOS and Linux. It has peer-t
 | Piece | What it is |
 |---|---|
 | `game/index.html` | The game: the Claude artifact's file plus a few lines that show each player's ping in Play online. It still runs as an artifact. |
+| `game/naval/` | The maritime update: one file per system (floating, sailing, submarines, weapons, sensors, battles…). `scripts/naval.mjs` copies them into `game/index.html`, so edit them here, not there. How they plug in: `game/naval/README.md`. |
 | `net/host-shim.js` | Takes the place of Claude's multiplayer channel. Players connect directly to each other over WebRTC and find each other through public Nostr relays (the [Trystero](https://github.com/dmotz/trystero) library). There's no server of your own to run. |
 | `scripts/build.mjs` | Builds `dist/`: the game with three.js bundled locally, the network shim loaded first, and a `version.json` listing a SHA-256 for every file. |
 | `desktop/` | The Electron app. It runs the newest copy of the game it has on disk, checks the update host at launch and every 5 minutes, and verifies each downloaded file against `version.json` before using it. |
@@ -20,7 +21,7 @@ The Wreckworks game as a desktop app for Windows, macOS and Linux. It has peer-t
 
 ## Shipping a game update (the everyday case)
 
-1. Change `game/index.html`. If you change the artifact instead, copy its file over this one and keep the ping lines (search for `R.ping`).
+1. Change `game/index.html`. For boats and sea weapons, change `game/naval/` and run `node scripts/naval.mjs`. If you change the artifact instead, copy its file over this one and keep the ping lines (search for `R.ping`).
 2. Commit and push to `main`.
 
 GitHub Pages has the new version about a minute later. After that:
@@ -31,6 +32,8 @@ GitHub Pages has the new version about a minute later. After that:
 Nobody reinstalls anything.
 
 If an update changes **what players send each other**, bump `PROTOCOL` in `net/host-shim.js`. Players on the old version then land in separate rooms instead of misreading each other's data.
+
+To try a change without opening the game yourself, `scripts/play.mjs` plays it in headless Chrome and takes screenshots (see the top of the file).
 
 ## Shipping a new installer (rare)
 
