@@ -141,7 +141,7 @@ Naval.action({id: 'aboard', key: 'KeyF', cap: 'F', when: s => A.sim === s && (A.
 // E: the hatch you're looking at, or the one you're standing under. A boat without one still has a way up when she's surfaced
 function aim(s, far) {
   const h = EYE + (LOWEYE - EYE) * A.crouch; let x = A.p[0], y = A.p[1] + h, z = A.p[2]; const cx = Math.cos(A.yaw) * Math.cos(A.pit) * .08, cy = Math.sin(A.pit) * .08, cz = Math.sin(A.yaw) * Math.cos(A.pit) * .08;
-  for (let q = 0; q < far / .08; q++) { x += cx; y += cy; z += cz; const n = A.map.get(K(Math.floor(x), Math.floor(y), Math.floor(z))); if (n !== undefined && !s.blocks[n].dead) return n; } return -1;
+  for (let q = 0; q < far / .08; q++) { x += cx; y += cy; z += cz; const n = A.map.get(K(Math.floor(x), Math.floor(y), Math.floor(z))); if (n !== undefined && s.blocks[n] && !s.blocks[n].dead) return n; } return -1;
 }
 function myHatch(s) {
   const b = aim(s, 2.8); if (b >= 0 && s.blocks[b].bt.hatch) return b;
@@ -153,7 +153,7 @@ function work(s) {
   if (B.hopen) { s.basis(b); const c = b * 3, x = s.bc[c], z = s.bc[c + 2]; UP.toast(s.water > -1e8 && s.bc[c + 1] < s.seaAt(x, z) ? 'Hatch open under water!' : DIRS[B.rot | 0][1] ? 'Hatch open: hold Space to climb' : 'Hatch open'); }
 }
 const hits2 = B => Math.abs(B.gi + .5 - A.p[0]) < .5 + R && Math.abs(B.gk + .5 - A.p[2]) < .5 + R && A.p[1] < B.gj + 1 && A.p[1] + TALL > B.gj;
-Naval.action({id: 'hatch', key: 'KeyE', cap: 'E', label: s => { if (!Naval.has(s, 'hatch', s.player)) return 'Go up on deck'; const b = myHatch(s); return b < 0 ? 'Find a hatch' : s.blocks[b].hopen ? 'Close hatch' : 'Open hatch'; }, when: s => A.on, press: s => work(s)});
+Naval.action({id: 'hatch', key: 'KeyE', cap: 'E', label: s => { if (!Naval.has(s, 'hatch', s.player)) return 'Go up on deck'; const b = myHatch(s); return b < 0 ? 'Find a hatch' : s.blocks[b].hopen ? 'Close hatch' : 'Open hatch'; }, when: s => A.on && A.sim === s, press: s => work(s)});
 
 // ---------- each frame ----------
 Naval.on('input', (s, a, dt) => {

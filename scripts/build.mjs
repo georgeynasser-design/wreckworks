@@ -41,7 +41,7 @@ await writeFile(path.join(dist, 'index.html'), html);
 
 // 3. what the desktop app compares against to decide whether to download an update
 const files = ['index.html', 'ww-net.js', 'vendor/three.min.js'];
-const manifest = {version, build: gameHash, builtAt: new Date().toISOString(), files: {}};
+const manifest = {version, build: gameHash, page: version + '+' + gameHash, builtAt: new Date().toISOString(), files: {}};
 for (const f of files) manifest.files[f] = createHash('sha256').update(await readFile(path.join(dist, f))).digest('hex');
 // the build id covers every file, so a change to the network code alone still counts as an update
 manifest.build = createHash('sha256').update(files.map(f => manifest.files[f]).join('')).digest('hex').slice(0, 12);
