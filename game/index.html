@@ -26727,7 +26727,7 @@ PHYS.hud = (mode, id, fn) => huds.push({mode, id, fn, el: null, bad: 0});
 
 // ---------- the switch ----------
 const css = document.createElement('style');
-css.textContent = `#phHud { position: absolute; left: 12px; z-index: 2; pointer-events: none; min-width: 132px; padding: 6px 9px 7px; border-left: 3px solid #4fd1c5; background: rgba(10,14,18,.66); font: 500 11px var(--f-mono); color: #dce6ec; display: grid; gap: 3px; }
+css.textContent = `#phHud { position: absolute; left: 12px; top: 106px; z-index: 2; pointer-events: none; min-width: 132px; padding: 6px 9px 7px; border-left: 3px solid #4fd1c5; background: rgba(10,14,18,.66); font: 500 11px var(--f-mono); color: #dce6ec; display: grid; gap: 3px; }
 #phHud.arc { border-color: var(--amber); } #phHud b { font: 700 11px var(--f-disp); letter-spacing: .1em; text-transform: uppercase; color: var(--dim); }
 #phHud div { display: grid; grid-template-columns: 1fr auto; gap: 0 12px; } #phHud i { grid-column: 1 / 3; height: 3px; background: #26303a; } #phHud i::after { content: ''; display: block; height: 100%; width: calc(var(--v) * 100%); background: #4fd1c5; }
 #phHud .w, #phHud .w span { color: #ff7a66; } #phHud .w i::after { background: #ff5a43; } #phHud span { color: var(--dim); }
@@ -26785,7 +26785,8 @@ Naval.on('hud', s => {
     if (a.textContent !== r.label) a.textContent = r.label; if (b.textContent !== v) b.textContent = v;
     c.hidden = r.bar === undefined; if (r.bar !== undefined) c.style.setProperty('--v', Math.max(0, Math.min(1, r.bar)).toFixed(2));
   }
-  if (hud.hidden === n > 0) hud.hidden = !n; if (n) hud.className = s.ph === 'arcade' ? 'arc' : '';
+  if (hud.hidden === n > 0) { hud.hidden = !n; Naval.dock(); }   // placed in the same frame it appears, never over the logo
+  if (n) hud.className = s.ph === 'arcade' ? 'arc' : '';
 });
 // others online see which physics you're using
 Naval.on('presence', (s, nv) => { if (s.ph) nv.ph = s.ph === 'real' ? 2 : 1; });
@@ -27574,6 +27575,1117 @@ Naval.on('after', (s, dt) => {
   if (r < 3 && W.Sound.beep) [660, 880, 1100].slice(0, 3 - r).forEach((hz, i) => setTimeout(() => W.Sound.beep(hz, .1), i * 95));
 });
 })(); } catch (e) { console.error('upgrade 70-landing.js:', e); }
+// ---- game/up/71-ground.js ----
+try { (function () {
+// Upgrades: vehicle ground physics for the physics modes. Real: tyres that heat, wear and burst, grip that falls with load and
+// slip, surfaces, water on the road, brake fade. Arcade (the player only): strong grip, held drifts, boost, tidy jumps, and a
+// flip back onto the wheels. How the hooks work: game/up/PHYSICS.md.
+const X = UP.now, cl = (v, a, b) => v < a ? a : v > b ? b : v, G9 = 9.81;
+const alive = (s, w) => (s.nf[w.hubA] & NF_ALIVE) && s.awakeS[s.ns[w.hubA]] && w.rim.length > 0;
+const mounted = (s, w) => w.mount >= 0 && !s.blocks[w.mount].dead;
+const ghost = (s, w) => { const S = s.structs[w.sid]; return !!(S && S.ghost) || (w.mount >= 0 && !!s.blocks[w.mount].ghost); };
+// a turning force tf (N m, forward roll positive) between a wheel and the block that carries it, the way Sim.wheelForces does it
+function twist(s, w, tf) {
+  const {px, py, pz, fx, fy, fz} = s, A = w.hubA, B = w.hubB, rim = w.rim;
+  let ax = px[B] - px[A], ay = py[B] - py[A], az = pz[B] - pz[A]; const al = Math.hypot(ax, ay, az) || 1; ax /= al; ay /= al; az /= al;
+  const cx = (px[A] + px[B]) / 2, cy = (py[A] + py[B]) / 2, cz = (pz[A] + pz[B]) / 2, tau = -tf * w.side, N = s.blocks[w.mount].n;
+  for (let g = 0; g < 2; g++) {
+    const L = g ? N : rim, n = g ? 8 : rim.length, per = (g ? -tau : tau) / n;
+    for (let k = 0; k < n; k++) {
+      const i = L[k]; let rx = px[i] - cx, ry = py[i] - cy, rz = pz[i] - cz;
+      const ra = rx * ax + ry * ay + rz * az; rx -= ra * ax; ry -= ra * ay; rz -= ra * az;
+      const R2 = rx * rx + ry * ry + rz * rz; if (R2 < 1e-3) continue;
+      const q = per / R2; fx[i] += q * (ay * rz - az * ry); fy[i] += q * (az * rx - ax * rz); fz[i] += q * (ax * ry - ay * rx);
+    }
+  }
+}
+
+// ======================= Ultra realistic =======================
+const fLoad = PHYS.feature('real', 'tyreload', 'Tyre load and slip', 'Tyres grip best at about 12% slip and less when sliding, and an overloaded tyre grips less for its load');
+const fHeat = PHYS.feature('real', 'tyreheat', 'Tyre heat and wear', 'Sliding heats and wears tyres. Cold or overheated ones grip less');
+const fFlat = PHYS.feature('real', 'tyreburst', 'Punctures', 'A badly overheated, worn out or hard-hit tyre bursts, drags and loses grip');
+const fSurf = PHYS.feature('real', 'surfaces', 'Surfaces', 'Tarmac, dirt, grass, sand, snow and ice each grip and drag in their own way');
+const fAqua = PHYS.feature('real', 'aquaplane', 'Aquaplaning', 'On a wet road tyres start to float at about 90 km/h, sooner if worn or soft');
+const fFade = PHYS.feature('real', 'brakefade', 'Brake heat and fade', 'Brakes sized for the load on each wheel, that weaken when they get very hot');
+// grip in the dry (tarmac 1), rolling resistance, hard road?, share left when wet
+const SF = {
+  tarmac: ['Tarmac', 1, .012, 1, .72], concrete: ['Concrete', .95, .012, 1, .74], rock: ['Rock', .85, .02, 1, .65], salt: ['Salt flat', .75, .015, 1, .5],
+  gravel: ['Gravel', .58, .03, 0, .9], dirt: ['Dirt', .68, .035, 0, .62], grass: ['Grass', .52, .05, 0, .58], mud: ['Mud', .4, .08, 0, .8],
+  sand: ['Sand', .52, .1, 0, 1.05], dust: ['Dust', .55, .05, 0, 1], snow: ['Snow', .25, .035, 0, .8], ice: ['Ice', .1, .006, 1, .6]};
+const SCENE = {arena: 'dirt', mars: 'sand', moon: 'dust', titan: 'sand', ocean: 'sand', deep: 'sand', harbour: 'concrete'};
+const WORLD = ['mud', 'grass', 'grass', 'dirt', 'mud', 'sand', 'sand', 'rock', 'snow', 'tarmac', 'concrete', 'gravel', 'salt', 'dirt', 'grass'];   // in the order of WorldGen.SURF
+const COLD = {moon: 0, mars: -20, titan: -20, orbit: 0};
+const SLIP = .12;
+// [warm from, hot from, grip lost when cold], by compound: hard, road, soft, slick, off-road, winter
+const WARM = [[60, 125, .12], [45, 110, .09], [50, 105, .13], [70, 120, .25], [35, 100, .07], [5, 75, .05]];
+const TS = [.5, .6, 1.5, 1.8, .8, 1.1];   // how fast each compound wears
+const wetNow = s => s.weather === 'rain' ? 1 : s.weather === 'storm' ? 1.25 : 0;
+function surfUnder(s, w) {
+  const st = PHYS.st(s); let k = st.surf || SCENE[s.sceneKey] || 'tarmac';
+  const x = s.px[w.hubA], z = s.pz[w.hubA];
+  if (!st.surf && s.sceneKey === 'world' && typeof WorldGen !== 'undefined') k = WORLD[WorldGen.surfaceAt(x, z)] || 'grass';
+  // snow covers everything; on hard roads there are patches of ice under it, some 10 m across
+  if (!st.surf && s.weather === 'snow') k = SF[k][3] && Math.sin(x * .11 + 1.7 * Math.sin(z * .07)) * Math.sin(z * .13 + 1.3 * Math.sin(x * .05)) > .62 ? 'ice' : 'snow';
+  return SF[k] || SF.tarmac;
+}
+function rec(s, w) {
+  const e = w.x ? w.x.e : null, T0 = COLD[s.sceneKey] !== undefined ? COLD[s.sceneKey] : s.weather === 'snow' ? -4 : wetNow(s) ? 14 : 20;
+  return w.gr = {T: T0 + 8, wear: 0, flat: 0, bt: T0, amb: T0, surf: SF.tarmac, g: 1, sl: .76, slip: 0, vs: 0, heat: 0, bheat: 0, N: w.Ns || 0, aq: 0, hot: 0, br: 1, rr: 0, vy: undefined, t: 0,
+    N0: w.track ? 6000 : e ? 4500 * (e.R / .8) * (e.W / .4) * Math.sqrt(e.p / 2.2) : 4500, c: e ? e.comp : 1, p: e ? e.p : 2.2, ww: e ? e.W / .4 : 1};
+}
+function burst(s, w, G, why) {
+  if (G.flat || w.track || !fFlat.on || (s.inv && s.invN(w.hubA))) return; G.flat = 1;
+  const x = s.px[w.hubA], y = s.py[w.hubA], z = s.pz[w.hubA]; for (let k = 0; k < 6; k++) s.puff(x, y, z, 'smoke', (Math.random() - .5) * 5, 1 + Math.random() * 2, (Math.random() - .5) * 5, .7, .9);
+  if (w.sid === s.player) UP.toast('Tyre burst: ' + why);
+}
+let turn = 0;
+PHYS.on('real', 'frame', (s, dt) => {
+  const st = PHYS.st(s), L = st.gw || (st.gw = []); L.length = 0; if (!(dt > 0)) return;
+  const wet = wetNow(s), n = s.wheels.length; turn++;
+  for (let q = 0; q < n; q++) {
+    const w = s.wheels[q]; if (!alive(s, w) || ghost(s, w)) continue;
+    const G = w.gr || rec(s, w), e = w.x ? w.x.e : null; L.push(w);
+    if (s.ground && (!G.t || (turn + q) % 8 === 0)) { G.t = 1; G.surf = surfUnder(s, w); }
+    const S = fSurf.on ? G.surf : SF.tarmac, A = w.hubA, v = Math.hypot(s.vx[A], s.vz[A]); G.N += (w.Ns - G.N) * Math.min(1, dt * 12);
+    let g = e && fLoad.on ? .7 : 1;   // custom tyres grip about half as much again as their numbers say: this brings a road tyre to 1 g
+    // surface and water
+    if (fSurf.on) {
+      let m = S[1]; if (wet) m *= S[4];
+      if (e) { const C = WHEELX.COMPS[e.comp]; m *= S === SF.snow || S === SF.ice ? cl(C.snow / .38, .5, 1.7) : wet ? C.wet / .62 : S[3] ? 1 : Math.sqrt(C.snow / .38); m = Math.min(m, 1.15); m *= w.x.G.clear / (w.ty.pk || 1); }
+      else m /= Math.max(.05, s.grip);
+      g *= m;
+    }
+    // rubber floats up on the water: NASA's 63 km/h x sqrt(bar) for a tyre in standing water, a little later on a rainy road
+    G.aq = 0;
+    if (fAqua.on && wet && S[3] && !w.track && s.g > 0) { const va = 17.5 * Math.sqrt(G.p) / Math.pow(G.ww, .3) * (1 - .25 * G.wear) / Math.sqrt(wet); G.aq = cl((v - va) / 9, 0, 1); g *= 1 - .8 * G.aq; }
+    // load: a tyre pressed harder than it was made for grips less for each newton
+    if (fLoad.on && G.N > 1) g *= cl(Math.pow(G.N / G.N0, -.13), .62, 1.05);
+    G.sl = S[3] ? (S === SF.ice ? .62 : .76) : .7;   // (a locked plain tyre keeps all its rubber points down, so it grips more than these say)
+    if (fHeat.on) {
+      // heat per newton of load, so a big truck's big tyres warm like a car's. Surface rubber takes about .35 J/K for each newton
+      const f = Math.min(1.5, g), use = Math.min(1, G.N / 200), per = f * G.heat / dt;
+      G.T += cl((per * .5 + .035 * v * use) / .35 * dt, 0, 60); const cool = .03 + .0045 * v * s.rho / 1.225 + (wet ? .05 : 0) + (S === SF.snow || S === SF.ice ? .06 : 0);
+      G.T += (G.amb - G.T) * Math.min(.5, cool * dt); G.T = Math.min(G.T, 320);
+      const W = WARM[G.c] || WARM[1];
+      if (G.T < W[0]) g *= 1 - W[2] * Math.min(1, (W[0] - G.T) / 60); else if (G.T > W[1]) g *= 1 - .35 * Math.min(1, (G.T - W[1]) / 80);
+      if (!w.track) G.wear = Math.min(1, G.wear + per * dt * (TS[G.c] || 1) / 9000 * (S[3] ? 1 : .3) * (1 + Math.max(0, G.T - W[1]) / 25));
+      g *= 1 - .18 * G.wear * G.wear;
+      G.hot = G.T > W[1] + 85 ? G.hot + dt : 0; if (G.hot > 1.5) burst(s, w, G, 'overheated'); else if (G.wear >= 1) burst(s, w, G, 'worn through');
+    }
+    G.heat = 0;
+    if (G.flat) g *= .55;
+    // rolling resistance: heavier wheels sink deeper into soft ground; a flat tyre drags
+    G.rr = (fSurf.on ? Math.max(0, S[2] - .008) * (S[3] || w.track ? 1 : cl(Math.pow(G.N / G.N0, .3) * Math.sqrt(G.p / 2.2), .6, 1.6)) * (w.track ? .5 : 1) : 0) + (G.flat ? .14 : 0);
+    // brakes: heat from what they turn into it. About .2 J/K for each newton they carry: one stop from 100 km/h adds some 80 degrees
+    if (fFade.on) {
+      const big = e ? Math.max(.4, e.brk / 2600) : 1; G.bt += G.bheat / Math.max(900, G.N0 * .55, G.N * .55) / (.2 * big); G.bt += (G.amb - G.bt) * Math.min(.5, (.012 + .0011 * v * (s.rho > 0 ? 1 : .1)) * dt);
+      G.bt = Math.min(G.bt, 1000); G.br = 1 - .62 * cl((G.bt - 380) / 380, 0, 1);
+    } else G.br = 1;
+    G.bheat = 0; G.g = cl(g, .02, 2.2);
+    if (!isFinite(G.T + G.wear + G.bt + G.g)) w.gr = null;
+  }
+});
+PHYS.on('real', 'forces', (s, h) => {
+  const L = s.phs.gw; if (!L) return; const {vx, vy, vz, px, py, pz, fx, fz, nm} = s, I = s.input;
+  for (let q = 0; q < L.length; q++) {
+    const w = L[q], G = w.gr, A = w.hubA, B = w.hubB; if (!G || !(s.nf[A] & NF_ALIVE)) continue;
+    let ax = px[B] - px[A], ay = py[B] - py[A], az = pz[B] - pz[A]; const al = Math.hypot(ax, ay, az) || 1; ax /= al; ay /= al; az /= al;
+    const ux = (vx[A] + vx[B]) / 2, uy = (vy[A] + vy[B]) / 2, uz = (vz[A] + vz[B]) / 2, om = -w.om * w.side, V = Math.hypot(ux, uz), N = w.Ns;
+    // the slide of the contact patch over the ground, along and across together
+    let vs = 0, side = 0; const d2 = ax * ax + az * az;
+    if (N > 5 && d2 > .09) { const R = w.Rr / Math.sqrt(d2), ry = -d2 * R, rx = ax * ay * R, rz = az * ay * R; const qx = ux + om * (ay * rz - az * ry), qz = uz + om * (ax * ry - ay * rx); vs = Math.hypot(qx, qz); side = (qx * ax + qz * az) / Math.sqrt(d2); }
+    G.vs += (vs - G.vs) * Math.min(1, h / .02); const sl = G.vs / Math.max(V, 3); G.slip = sl;
+    let g = G.g;
+    // a custom tyre has its own slip curve (Sim.tyrePatch)
+    if (fLoad.on && w.ty.std) g *= sl <= SLIP ? .86 + .14 * sl / SLIP : G.sl + (1 - G.sl) * Math.exp((SLIP - sl) / .22);
+    // plain tyres touch the road one rubber point at a time, and those bend sideways before they bite, so a rolling one corners on
+    // under half of its grip. This adds the side force a whole contact patch would give, on the same curve
+    if (fLoad.on && w.ty.std && !w.track && vs > .02) { const F = .6 * g * N * Math.min(1, sl / SLIP), k = Math.min(F / Math.max(vs, G.vs), .4 * (nm[A] + nm[B]) / h) * side / 2 / Math.sqrt(d2); fx[A] -= k * ax; fz[A] -= k * az; fx[B] -= k * ax; fz[B] -= k * az; }
+    w.ty.gk = g; if (N > 5 && G.vs > .25) G.heat += Math.min(G.vs, 40) * h;
+    if (G.rr > 0 && N > 5 && V > .02) { const k = Math.min(G.rr * N / Math.max(V, .6), .4 * (nm[A] + nm[B]) / h) / 2; fx[A] -= k * ux; fz[A] -= k * uz; fx[B] -= k * ux; fz[B] -= k * uz; }
+    if (!fFade.on || w.sid !== s.player || !mounted(s, w)) continue;
+    const bk = I.brake ? 1 : s.iceBrake || 0; if (!(bk > 0)) continue;
+    const c = cl(w.om / 1.2, -1, 1);
+    if (w.x) { const T = w.x.e.brk * w.brkF * bk * w.absF; if (T > 0) { G.bheat += T * G.br * Math.abs(w.om) * h; if (G.br < .999) twist(s, w, c * T * (1 - G.br)); } } else {
+      // plain wheels: a load-sensing valve sets the pressure for a dry road, so on a slippery one they still lock
+      const T = Math.max(150, 1.02 * N * w.Rr) * bk * G.br; G.bheat += T * Math.abs(w.om) * h; twist(s, w, c * (WHEEL.BRAKE * bk - T));
+    }
+  }
+});
+PHYS.on('real', 'after', (s, dt) => {   // a wheel stopped dead by a drop or a blow can burst its tyre
+  const L = s.phs && s.phs.gw; if (!L) return;
+  for (const w of L) { const G = w.gr; if (!G) continue; const A = w.hubA, vx = s.vx[A], vy = s.vy[A], vz = s.vz[A]; if (G.vy !== undefined && G.t > .5 && fFlat.on && !G.flat && Math.hypot(vx - G.vx, vy - G.vy, vz - G.vz) > 11 * cl(Math.sqrt(G.p / 2.2), .7, 1.2)) burst(s, w, G, 'hit too hard'); G.vx = vx; G.vy = vy; G.vz = vz; }
+});
+const mineW = s => { const L = s.phs && s.phs.gw; return L ? L.filter(w => w.sid === s.player && w.gr && mounted(s, w)) : []; };
+PHYS.hud('real', 'tyres', s => {
+  if (!fHeat.on) return null; const L = mineW(s).filter(w => !w.track); if (!L.length) return null; let T = -99, wr = 0, fl = 0, o = 0; for (const w of L) { const G = w.gr, W = WARM[G.c] || WARM[1]; if (G.T > T) T = G.T; wr = Math.max(wr, G.wear); fl += G.flat; o = Math.max(o, (G.T - W[1]) / 80); }
+  const W = WARM[L[0].gr.c] || WARM[1];
+  return {label: fl ? 'Tyres: ' + fl + ' flat' : o > 0 ? 'Tyres too hot' : T < W[0] - 15 ? 'Tyres cold' : 'Tyres', value: Math.round(T) + '° ' + Math.round((1 - wr) * 100) + '%', bar: 1 - wr, warn: fl > 0 || o > 0 || wr > .75};
+});
+PHYS.hud('real', 'road', s => { if (!fSurf.on || X.air) return null; const L = mineW(s); if (!L.length) return null; let aq = 0, G = L[0].gr; for (const w of L) aq = Math.max(aq, w.gr.aq); return {label: 'Ground', value: aq > .15 ? 'Aquaplaning' : (wetNow(s) && G.surf !== SF.snow ? 'Wet ' + G.surf[0].toLowerCase() : G.surf[0]), warn: aq > .15 || G.surf === SF.ice}; });
+PHYS.hud('real', 'brakes', s => { if (!fFade.on) return null; let T = 0; for (const w of mineW(s)) T = Math.max(T, w.gr.bt); return T > 180 ? {label: T > 400 ? 'Brakes fading' : 'Brakes', value: Math.round(T) + '°', bar: T / 800, warn: T > 400} : null; });
+
+// ======================= Arcade: the player's vehicle only =======================
+const aGrip = PHYS.feature('arcade', 'grip', 'Grip and quick steering', 'Strong tyres, brakes and pull, and steering that answers at once');
+const aDrift = PHYS.feature('arcade', 'drift', 'Easy drifts', 'Tap the brake while turning at speed: it slides, holds its angle and fills boost. Straighten up to end it');
+const aAir = PHYS.feature('arcade', 'jumps', 'Jump help', 'Levels a jumping car, lets you turn it gently in the air (Brake + steer rolls it), and softens the landing');
+const aFlip = PHYS.feature('arcade', 'flip', 'Flip back over', 'A car stuck on its roof rolls back onto its wheels');
+const aDown = PHYS.feature('arcade', 'downforce', 'Planted', 'Extra downforce with speed, so cars hold on over bumps and round loops');
+const lifts = s => s.engines.some(e => { const B = s.blocks[e.b], D = DIRS[e.rot]; return !B.dead && B.sid === s.player && D && Math.abs(D[1]) > .5; });
+function scan(s, Q) {   // the vehicle's mass points, its size, and whether it is a car at all: only when it has changed
+  const L = PHYS.mine(s), N = []; for (const b of L) { const B = s.blocks[b]; if (!B.dead && !B.ghost) for (const i of B.n) if (!(s.nf[i] & NF_STATIC)) N.push(i); }
+  let m = 0, r = 1; for (const i of N) { m += s.nm[i]; r = Math.max(r, Math.hypot(s.px[i] - s.com[0], s.py[i] - s.com[1], s.pz[i] - s.com[2])); }
+  Q.N = Int32Array.from(N); loose(Q, false); Q.k = m > 0 ? cl(s.mass / m, 1, 2.5) : 0; Q.r = r; Q.W = s.wheels.filter(w => w.sid === s.player && mounted(s, w)); Q.lift = lifts(s);
+  Q.push = s.engines.some(e => { const B = s.blocks[e.b]; return !B.dead && B.sid === s.player && !B.bt.naval; });   // wings and an engine: maybe a plane
+  Q.lift = Q.lift || s.balloons.some(b => { const B = s.blocks[b]; return B && B.sid === s.player && !B.dead; });
+}
+// Sim.wheelDamp holds each wheel against its mount, which also brakes the whole car's roll: let go of it while a flip or a jump turns it
+function loose(Q, on) { if (Q.lo === on) return; Q.lo = on; for (const w of Q.W) { if (on) { if (w.dmpC > 0) { w.dC0 = w.dmpC; w.dmpC = 0; } } else if (w.dC0) { w.dmpC = w.dC0; w.dC0 = 0; } } }
+const stop = Q => { Q.on = false; Q.a[0] = Q.a[1] = Q.a[2] = Q.w[0] = Q.w[1] = Q.w[2] = 0; };
+PHYS.on('arcade', 'input', (s, dt, I) => {
+  const Q = PHYS.st(s).car; if (!Q || s.structs[s.player].foe) return; const v = Q.v || 0, sN = Q.steer = cl(I.steer / Math.max(.16, 1 / (1 + Math.pow(Math.max(0, v - 9) / 16, 1.4))), -1, 1);
+  Q.brake = !!I.brake; Q.drive = I.drive; Q.pitch = I.pitch; Q.held = I.brake ? Q.held + dt : 0;
+  if (!aDrift.on || !Q.car || s.empT > 0) { Q.dr = 0; return; }
+  if (!Q.dr && Q.ground > .1 && I.brake && Q.held < .4 && Math.abs(sN) > .3 && Q.vf > 8) { Q.dr = Math.sign(sN); Q.dt = 0; Q.off = 0; Q.dv = v; }
+  if (Q.dr) {
+    Q.dt += dt; const a = sN * Q.dr; Q.off = Math.abs(sN) < .12 ? Q.off + dt : a < -.5 ? Q.off + dt * .8 : 0;
+    if (Q.off > .3 && a < -.5) { Q.dr = -Q.dr; Q.off = 0; }   // steer the other way and hold it: the slide swings over
+    else if (Q.off > .3 || Q.vf < 4.5 || Q.airT > .5 || (Q.held > .5 && !(I.drive > 0))) Q.dr = 0;
+    if (Q.dr) I.brake = false;
+  }
+});
+PHYS.on('arcade', 'frame', (s, dt) => {
+  const st = PHYS.st(s), Q = st.car || (st.car = {a: [0, 0, 0], w: [0, 0, 0], N: new Int32Array(0), W: [], om: [0, 0, 0], pf: null, n: -1, dr: 0, held: 0, ground: 0, airT: 0, still: 0, flip: 0, steer: 0, drive: 0, pitch: 0, slide: 0, ang: 0, vf: 0, v: 0});
+  const F = s.frame, P = s.structs[s.player]; if (!F || !P || !(dt > 0) || !s.vel) { stop(Q); return; }
+  const key = P.blocks.length * 1e5 + s.nbroken * 7 + s.wheels.length + s.player * 1e8; if (key !== Q.n || (Q.t = (Q.t || 0) + dt) > 1) { Q.n = key; Q.t = 0; scan(s, Q); }
+  const a = Q.a, W = Q.w, v = s.vel, g = s.g, u0 = F[3], u1 = F[4], u2 = F[5], f0 = F[0], f1 = F[1], f2 = F[2], r0 = F[6], r1 = F[7], r2 = F[8]; a[0] = a[1] = a[2] = W[0] = W[1] = W[2] = 0;
+  // how it is turning, from its own axes
+  if (Q.pf && Q.ref === s.ref) { let x = 0, y = 0, z = 0; const p = Q.pf; for (let k = 0; k < 9; k += 3) { x += p[k + 1] * F[k + 2] - p[k + 2] * F[k + 1]; y += p[k + 2] * F[k] - p[k] * F[k + 2]; z += p[k] * F[k + 1] - p[k + 1] * F[k]; } const k = Math.min(1, dt * 25), i = 1 / (2 * dt); Q.om[0] += (x * i - Q.om[0]) * k; Q.om[1] += (y * i - Q.om[1]) * k; Q.om[2] += (z * i - Q.om[2]) * k; }
+  Q.pf = F; Q.ref = s.ref;
+  let load = 0, on = 0, drv = 0; for (const w of Q.W) { if (!alive(s, w)) continue; if (w.Ns > 20) { on++; load += w.Ns; } if (w.motor || w.iceT) drv++; }
+  Q.car = Q.W.length >= 2 && !X.flyer && !X.wet && (X.wing < 3 || (drv > 0 && X.wing < 8 && !Q.push)) && !Q.lift && !P.foe && s.empT <= 0 && s.g > .5 && Q.N.length > 0; const grd = on >= Math.min(2, Q.W.length);
+  if (grd) { Q.ground += dt; Q.airT = 0; } else { Q.ground = Math.max(0, Math.min(Q.ground, .12) - dt); Q.airT += dt; if (Q.airT <= dt * 1.5) Q.hold = Q.pitch; }
+  const vf = v[0] * f0 + v[1] * f1 + v[2] * f2, vr = v[0] * r0 + v[1] * r1 + v[2] * r2, sp = Math.hypot(vf, vr); Q.v = Math.hypot(v[0], v[2]); Q.vf = vf;
+  // tyres: strong, and weather matters about half as much
+  Q.slide += ((Q.dr ? 1 : 0) - Q.slide) * Math.min(1, dt * (Q.dr ? 12 : 4));
+  for (const w of Q.W) { const T = w.ty; if (!aGrip.on || P.foe) { T.gk = Q.car && Q.slide > .02 ? 1 - .55 * Q.slide : undefined; continue; } const k = w.x ? 1.25 * Math.pow(w.x.G.clear / (T.pk || 1), .55) : 1.4 * Math.pow(Math.max(.1, s.grip), -.55); T.gk = k * (1 - .65 * Q.slide); }
+  if (!Q.car) { Q.dr = 0; Q.flip = 0; loose(Q, false); Q.on = false; return; } Q.on = true;
+  const om = Q.om, wu = om[0] * u0 + om[1] * u1 + om[2] * u2, wf = om[0] * f0 + om[1] * f1 + om[2] * f2, wr = om[0] * r0 + om[1] * r1 + om[2] * r2, am = 4 * G9 / Q.r;
+  const sN = Q.steer, drive = Q.drive, B = PHYS.boost(s); let af = 0, ar = 0, au = 0, tu = 0, tf = 0, tr = 0; Q.ang = sp > 4 ? Math.abs(Math.atan2(vr, vf)) * 57.3 : 0;
+  if (grd) {
+    const V = Math.max(sp, 1), q = Math.min(1, sp / 5);
+    if (Q.dr) {
+      // held drift: nose this far inside the way it is going, on a curve set by the steering
+      const d = Q.dr, k = sN * d, sl = Math.atan2(-vr, vf) * d, path = (.42 + .33 * k) * G9, want = .5 + .24 * k, wt = d * (path / V + cl(want - sl, -.6, .6) * 3.2);
+      tu = -(wt + wu) * 9;
+      const px = path * d * .8, c = vf / V, n = vr / V;   // sideways of the way it is going (right positive), and along it to keep the speed up
+      let al = drive > 0 ? cl((Math.max(Q.dv * .97, 15) - sp) * 1.2, 0, .75 * G9) * drive : -.05 * G9;
+      af = al * c - px * n; ar = al * n + px * c;
+      if (Q.ang > 12) PHYS.addBoost(s, dt * .2 * Math.min(1.4, Q.ang / 28));
+    } else if (aGrip.on) {
+      const wt = sN * Math.sign(vf || 1) * Math.min(sp / (4.5 + Q.r), 1.25 * G9 / V);
+      tu = -(wt + wu) * 7 * q * (Math.abs(sN) > .02 || Math.abs(wu) > .15 ? 1 : .3); ar = -cl(vr * 4.5, -G9, G9) * q;
+    }
+    if (aGrip.on && !Q.dr) {
+      if (drv && drive) af += drive * vf >= -1 ? drive * .42 * G9 * cl(1.25 - Math.abs(vf) / (drive > 0 ? 40 : 14), 0, 1) : drive * .5 * G9;
+      if (Q.brake && sp > .3) af -= cl(vf * 5, -.45 * G9, .45 * G9);
+    }
+    // the wheels' motors drag past their top speed: the push makes up for that too
+    if (B > 0) { let dr = 0; for (const w of Q.W) if (!w.x && w.motor && !s.ices.length && drive > 0) dr += cl((w.om - (w.track ? 30 : w.omax)) * WHEEL.TMAX / 5, 0, WHEEL.TMAX) / w.Rr; af += B * (.95 * G9 * cl((78 - vf) / 14, 0, 1) + dr / Math.max(1, s.mass)); }
+    if (aDown.on) au -= G9 * (.08 + .35 * Math.min(1, sp * sp / 900));
+    // hold it upright against rolling over in a hard turn
+    tf = -wf * 4; if (s.ground && s.terrain && u1 > .3 && s.com[1] - s.terrain.h(s.com[0], s.com[2]) < Q.r + 1) {
+      const T = s.terrain, x = s.com[0], z = s.com[2], nx = (T.h(x - 1, z) - T.h(x + 1, z)) / 2, nz = (T.h(x, z - 1) - T.h(x, z + 1)) / 2, nl = 1 / Math.sqrt(1 + nx * nx + nz * nz);
+      const ex = (u1 * nz - u2) * nl, ey = (u2 * nx - u0 * nz) * nl, ez = (u0 - u1 * nx) * nl; tf += cl((ex * f0 + ey * f1 + ez * f2) * 22, -5, 5);
+    }
+  } else if (aAir.on && Q.airT > .12 && X.gap > .25) {
+    const pit = Math.abs(Q.pitch - (Q.hold || 0)) > .3 ? Q.pitch : 0; if (!Q.pitch) Q.hold = 0;
+    const roll = Q.brake ? sN : 0, yaw = Q.brake ? 0 : sN, lev = pit || roll ? 0 : 1;
+    // level: up toward straight up, nose along the way it is flying down to a third of a right angle
+    const ex = -u2, ez = u0; tf = (ex * f0 + ez * f2) * 7 * lev; tr = (ex * r0 + ez * r2) * 7 * lev;
+    tf += (roll * 3.2 - wf) * 3; tr += (-pit * 2.4 - wr) * 3; tu = (-yaw * 1.6 - wu) * 2.5;
+    if (B > 0) af += B * .35 * G9;
+    // a soft landing: ease off all but 5 m/s of the fall over the last of the drop
+    const vy = v[1]; if (vy < -5.5 && u1 > .5 && X.gap < 30 && X.gap / -vy < .3) { const lift = cl((vy * vy - 25) / (2 * Math.max(.3, X.gap)) + g, 0, 4.5 * G9); a[1] += Math.min(lift, (-vy - 5) / dt * .5); }
+  }
+  // on its roof or side and nearly still: lift it and roll it over
+  if (Q.flip > 0) {
+    Q.flip -= dt; const c = u1, ax = Math.hypot(u0, u2), hy = Q.fy + Math.min(2.2, .5 + Q.r * .5);
+    if (c > .93 && Math.hypot(om[0], om[1], om[2]) < 1.2) Q.flip = 0;
+    else { af = ar = au = tu = tr = 0; a[0] = -v[0] * 3; a[2] = -v[2] * 3; a[1] = c < .8 ? cl(g + (hy - s.com[1]) * 14 - v[1] * 5, 0, 3 * G9) : cl(g * .8 - v[1] * 3, 0, 2 * G9); const an = Math.acos(cl(c, -1, 1));
+      // turn about its own length when it is over sideways, about whichever way is shorter otherwise
+      let ex = -u2, ez = u0; const el = ax > .15 ? ax : 0; if (el) { ex /= el; ez /= el; } else { ex = f0 * Q.side; ez = f2 * Q.side; }
+      if (c < .2) { const fl = Math.hypot(f0, f2); if (fl > .3) { ex = f0 / fl * Q.side; ez = f2 / fl * Q.side; } }   // from right over, keep rolling the same way
+      W[0] = (ex * Math.min(3.2, an * 3) - om[0]) * 8; W[1] = -om[1] * 6; W[2] = (ez * Math.min(3.2, an * 3) - om[2]) * 8; tf = 0; }
+    Q.still = 0;
+  } else if (aFlip.on && u1 < .35 && Math.hypot(v[0], v[1], v[2]) < 1.2 && X.gap < 1.5) { Q.still += dt; if (Q.still > 1.3) { Q.flip = 2.6; Q.fy = s.com[1]; Q.side = u0 * f2 - u2 * f0 >= 0 ? 1 : -1; Q.still = -2.5; } } else if (Q.still > 0) Q.still = 0; else if (Q.still < 0) Q.still = Math.min(0, Q.still + dt);
+  loose(Q, Q.flip > 0 || (aAir.on && Q.airT > .12 && X.gap > .6));
+  a[0] += f0 * af + r0 * ar + u0 * au; a[1] += f1 * af + r1 * ar + u1 * au; a[2] += f2 * af + r2 * ar + u2 * au;
+  W[0] += u0 * tu + f0 * tf + r0 * tr; W[1] += u1 * tu + f1 * tf + r1 * tr; W[2] += u2 * tu + f2 * tf + r2 * tr;
+  const A = Math.hypot(a[0], a[1], a[2]), M = Math.hypot(W[0], W[1], W[2]); if (!isFinite(A + M)) { stop(Q); return; }
+  if (A > 5 * G9) for (let k = 0; k < 3; k++) a[k] *= 5 * G9 / A; if (M > am) for (let k = 0; k < 3; k++) W[k] *= am / M;
+  Q.x = s.com[0]; Q.y = s.com[1]; Q.z = s.com[2]; if (A + M < 1e-3) Q.on = false;
+});
+PHYS.on('arcade', 'forces', (s, h) => {
+  const Q = s.phs.car; if (!Q || !Q.on) return; const {px, py, pz, fx, fy, fz, nm, nf} = s, N = Q.N, k = Q.k, v = s.vel, a = Q.a, W = Q.w;
+  const cx = Q.x += v[0] * h, cy = Q.y += v[1] * h, cz = Q.z += v[2] * h, a0 = a[0], a1 = a[1], a2 = a[2], w0 = W[0], w1 = W[1], w2 = W[2];
+  for (let j = 0; j < N.length; j++) {
+    const i = N[j]; if (!(nf[i] & NF_ALIVE)) continue; const m = nm[i] * k, x = px[i] - cx, y = py[i] - cy, z = pz[i] - cz;
+    fx[i] += m * (a0 + w1 * z - w2 * y); fy[i] += m * (a1 + w2 * x - w0 * z); fz[i] += m * (a2 + w0 * y - w1 * x);
+  }
+});
+PHYS.hud('arcade', 'drift', s => { const Q = s.phs && s.phs.car; return Q && Q.dr && Q.ang > 8 ? {label: 'Drift', value: Math.round(Q.ang) + '°', bar: Q.ang / 60} : null; });
+UP.help('Driving in the physics modes', '<b>Arcade</b>: tap Brake while turning at speed to start a drift; steer to widen or tighten it, straighten to end it. It fills boost. In the air, steer to turn, and hold Brake to roll instead. On its roof, a car flips back by itself. <b>Ultra realistic</b>: warm your tyres before pushing hard, brake early on wet or loose ground, slow down in rain (over about 90 km/h tyres float on the water), and rest hot brakes. Landing from a big drop can burst a tyre.');
+})(); } catch (e) { console.error('upgrade 71-ground.js:', e); }
+// ---- game/up/72-air.js ----
+try { (function () {
+// Upgrades: physics modes, flight. Ultra realistic: a standard atmosphere, drag near the speed of sound, stalls that hang on,
+// span and ground effect, turbulence, propeller and rotor effects, slow jets and what G does to the pilot. Arcade: the plane
+// flies itself steady and turns where you bank it, helicopters hold height, landings are soft. Hooks: game/up/PHYSICS.md.
+// Everything per vehicle lives in a record R (see survey); turning moments go on as an angular acceleration of the whole
+// vehicle (force = mass x (a x r) on every node about its centre of mass), which is a pure couple and doesn't strain it.
+const W = window.__ww, app = W.app, X = UP.now;
+const cl = (v, a, b) => v < a ? a : v > b ? b : v, ss = x => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x), DEG = 180 / Math.PI;
+const F = (id, name, note) => PHYS.feature('real', id, name, note);
+const fAtm = F('airatm', 'Thin air and Mach', 'Air density and the speed of sound change with height; drag climbs near Mach 1');
+const fStall = F('airstall', 'Deep stalls', 'Wings shake before they stall, drop a wing, and need the nose well down to recover');
+const fSpan = F('airspan', 'Span and ground effect', 'Long wings waste less push; close to the ground there is more lift and less drag');
+const fTurb = F('airturb', 'Turbulence', 'Gusts that grow with wind and storms, and warm air rising over land');
+const fProp = F('airprop', 'Propeller pull', 'Torque, swirling propwash and the spinning blades pull the nose about: use the rudder');
+const fJet = F('airjet', 'Slow jets', 'Jet engines take seconds to spool up');
+const fHeli = F('airheli', 'Rotor limits', 'Dropping into your own downwash loses lift; so does flying too fast');
+const fPilot = F('airpilot', 'Pilot limits', 'Pulling high G for long greys out your sight and weakens the controls');
+const A_ = (id, name, note) => PHYS.feature('arcade', id, name, note);
+const aSteady = A_('airsteady', 'Steady flying', 'Planes bank and turn on their own, level out when you let go, and never spin. Hold boost and a side to roll right over');
+const aTake = A_('airtake', 'Short take-offs', 'Extra push and lift on the runway');
+const aHover = A_('airhover', 'Hover help', 'Helicopters hold their height near hover power; more or less throttle climbs or sinks');
+const aSoft = A_('airsoft', 'Soft landings', 'A cushion slows the last few metres down');
+
+// ---------- turbulence: six slow waves, all much longer than a vehicle, carried along by the wind ----------
+const GM = [500, 270, 150, 85, 52, 34].map((L, i) => {
+  const a = 1.3 + i * 2.4, e = [.25, -.4, .35, -.2, .45, -.3][i], c = Math.sqrt(1 - e * e), kx = Math.cos(a) * c, ky = e, kz = Math.sin(a) * c, q = 2 * Math.PI / L;
+  let nx = -Math.sin(a), ny = 0, nz = Math.cos(a); if (i & 1) { const x = ky * nz - kz * ny, y = kz * nx - kx * nz, z = kx * ny - ky * nx; nx = x; ny = y; nz = z; }   // sideways to the wave: air doesn't pile up
+  return {kx: kx * q, ky: ky * q, kz: kz * q, nx, ny, nz, a: Math.cbrt(L / 500) * .75, w: .15 + .12 * i, p: i * 1.7};
+});
+function gust(s, A, R) {
+  const g = R.g, G = R.gg, c = R.c; g[0] = g[1] = g[2] = 0; G.fill(0); R.sh = 1; R.turb = 0;
+  if (!fTurb.on || s.rho < .01 || !s.ground) return;
+  const w = Math.hypot(s.wind[0], s.wind[2]), h = Math.max(0, R.agl), storm = s.weather === 'storm';
+  R.sh = cl(Math.pow((h + 3) / 40, .14), .7, 1.25);   // wind is slower near the ground
+  const sg = (.22 + .1 * w + (storm ? 1.3 : s.weather === 'rain' ? .3 : 0)) * Math.max(.3, 1 / (1 + h / 500)), vy = Math.min(1, .15 + h / 25); R.turb = sg;
+  const x = c[0] - A.adv[0], y = c[1], z = c[2] - A.adv[2], t = s.time;
+  for (const m of GM) {
+    const ph = m.kx * x + m.ky * y + m.kz * z + m.w * t + m.p, S = Math.sin(ph) * m.a * sg, C = Math.cos(ph) * m.a * sg, ny = m.ny * vy;
+    g[0] += m.nx * S; g[1] += ny * S; g[2] += m.nz * S;
+    G[0] += m.nx * C * m.kx; G[1] += m.nx * C * m.ky; G[2] += m.nx * C * m.kz; G[3] += ny * C * m.kx; G[4] += ny * C * m.ky; G[5] += ny * C * m.kz; G[6] += m.nz * C * m.kx; G[7] += m.nz * C * m.ky; G[8] += m.nz * C * m.kz;
+  }
+  // thermals: one in each 700 m square of dry land
+  if (h > 30 && h < 1500 && !storm && s.weather !== 'rain' && s.weather !== 'snow' && !R.sea) {
+    const i = Math.floor(c[0] / 700), j = Math.floor(c[2] / 700), r1 = Math.abs(Math.sin(i * 127.1 + j * 311.7) * 43758.5) % 1, r2 = Math.abs(Math.sin(i * 269.5 + j * 183.3) * 43758.5) % 1;
+    const dx = c[0] - (i + .25 + .5 * r1) * 700, dz = c[2] - (j + .25 + .5 * r2) * 700, q = (dx * dx + dz * dz) / 9000;
+    g[1] += (2.4 * Math.exp(-q) - .12) * ss((h - 30) / 150) * (1 - ss((h - 1000) / 500));
+  }
+}
+
+// ---------- which vehicles fly: a record for each awake one with wings or engines ----------
+const state = s => { const P = PHYS.st(s); return P.air || (P.air = {t: 0, R: [], P: [], adv: [0, 0, 0], h: .001, n: 0, fade: 0, blood: 1, nz: 1, boomT: 0, key: '', thI: 0}); };
+function survey(s, A) {
+  const real = s.ph === 'real', old = new Map(A.R.map(R => [R.sid, R])), ids = new Set(); A.R = []; A.P = [];
+  for (const b of s.actB) { const B = s.blocks[b]; if (!B.dead && !B.ghost && (B.aero >= 2 || B.cw || B.eng) && (real || B.sid === s.player)) ids.add(B.sid); }
+  if (!real) ids.add(s.player);
+  for (const sid of ids) {
+    const S = s.structs[sid]; if (!S) continue;
+    const o = old.get(sid), R = o || {sid, c: [0, 0, 0], v: [0, 0, 0], om: [0, 0, 0], I: new Float64Array(9), al: [0, 0, 0], ac: [0, 0, 0], M: [0, 0, 0], g: [0, 0, 0], gg: new Float64Array(9), sh: 1, isa: 1, bk: 1, mach: 0, pg: 1, wv: 0, ck: 1, agl: 1e4, gnd: -1e9, buf: 0, stall: 0, turb: 0, push: false, ph: sid * 1.7, side: sid % 2 ? 1 : -1};
+    const N = []; R.E = []; R.blocks = S.blocks; R.wing = R.area = 0; let up = 0, fw = 0; R.rotor = R.balloon = R.rocket = 0; const wings = [];
+    for (const b of S.blocks) {
+      const B = s.blocks[b]; if (B.dead || B.ghost) continue;
+      for (const n of B.n) if (!(s.nf[n] & NF_STATIC)) N.push(n);
+      if (B.bt.balloon) R.balloon++; if (B.aero >= 2 || B.cw) { wings.push(b); R.wing++; if (B.wn === 1) R.area += B.area || 1; }
+    }
+    R.N = Int32Array.from(N);
+    for (const e of s.engines) {
+      const B = s.blocks[e.b]; if (B.sid !== sid || B.dead || e.ghost || e.type === 'marine' || B.bt.naval || Naval.engines[e.type]) continue;
+      const D = DIRS[e.rot], T = e.T || 1; if (D[0] > .5) fw += T; if (D[1] > .5) up += T;
+      if (e.type === 'rotor' || e.type === 'crotor') { if (D[1] > .5) R.rotor++; }
+      else if (D[1] > .5 && e.type !== 'ion' && e.type !== 'rcs') R.rocket++;
+      const kind = e.type === 'prop' ? 1 : e.type === 'jet' ? 2 : e.type === 'tjet' || e.type === 'edf' ? 3 : e.type === 'rotor' || e.type === 'crotor' ? 4 : e.type === 'trotor' ? 5 : 0;
+      const E = e._air || (e._air = {k: 1, n: e.level || 0, d: [0, 0, 0], dv: 0, vrs: 0, rb: 0}); E.e = e; E.kind = kind; E.B = B; E.D = D; E.r = e.type === 'crotor' && e.rx ? e.rx.d.R || 3 : kind === 4 ? 3.4 : e.big ? 1.6 : .9;
+      E.A = kind === 1 ? (e.big ? 8 : 2.5) : Math.PI * E.r * E.r; E.w = e.big ? 180 : 280; E.Ip = e.big ? 6 : 1.2; E.dir = B.gk > .7 ? 1 : B.gk < -.7 ? -1 : 1;   // props out on the wings turn opposite ways
+      R.E.push(E);
+    }
+    R.up = up; R.fw = fw;
+    if (real) panels(s, A, R, wings);
+    A.R.push(R);
+  }
+}
+// wing panels, gathered into surfaces (same way up, side by side, a one-block fuselage between them allowed) for their span
+function panels(s, A, R, wings) {
+  const at = new Map(), seen = new Set(), key = (n, x, y, z) => n + '|' + x + '|' + y + '|' + z, r = Math.round;
+  for (const b of wings) { const B = s.blocks[b]; if (!B.cw) at.set(key(B.wn, r(B.gi), r(B.gj), r(B.gk)), b); }
+  const put = (b, sp, ar, y) => {
+    const B = s.blocks[b], p = B._ap || (B._ap = {sep: 0}); p.b = b; p.B = B; p.R = R; p.sp = Math.max(1, sp); p.y = y; p.side = y < 0 ? -1 : 1; p.on = .25 - .014 * p.side * R.side; p.K = 1 / (Math.PI * .85 * cl(ar, 1.2, 25)); p.E = null; p.up = B.wn === 1;
+    for (const E of R.E) if (E.kind === 1) { const C = E.B, D = E.D, x = B.gi - C.gi, yy = B.gj - C.gj, z = B.gk - C.gk, al = x * D[0] + yy * D[1] + z * D[2], q = x * x + yy * yy + z * z - al * al; if (al < 0 && al > -14 && q < (E.r + .5) ** 2) p.E = E; }
+    A.P.push(p);
+  };
+  for (const b of wings) {
+    const B0 = s.blocks[b]; if (B0.cw) { put(b, (B0.cw.A || 6) * (B0.cw.chord || 1), B0.cw.A || 6, B0.gk); continue; } if (seen.has(b)) continue;
+    const L = [b], sa = 3 - B0.wc - B0.wn, ca = B0.wc; seen.add(b);
+    for (let i = 0; i < L.length; i++) { const B = s.blocks[L[i]], g = [r(B.gi), r(B.gj), r(B.gk)];
+      for (const [a, d] of [[sa, 1], [sa, -1], [sa, 2], [sa, -2], [ca, 1], [ca, -1]]) { const q = g.slice(); q[a] += d; const n = at.get(key(B0.wn, q[0], q[1], q[2])); if (n !== undefined && !seen.has(n)) { seen.add(n); L.push(n); } } }
+    const G = ['gi', 'gj', 'gk'][sa]; let lo = 1e9, hi = -1e9; for (const n of L) { const v = s.blocks[n][G]; lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    const sp = hi - lo + 1, ar = sp * sp / (L.length * (B0.area || 1)) * (sp > 3 ? 1 : 1.4);
+    for (const n of L) put(n, sp, ar, (s.blocks[n][G] - (lo + hi) / 2) / sp * 2);
+  }
+}
+// where a vehicle is, how fast it goes and turns, and its inertia (upside down, ready to use)
+function body(s, R) {
+  const N = R.N, m = s.nm, px = s.px, py = s.py, pz = s.pz, vx = s.vx, vy = s.vy, vz = s.vz, c = R.c, v = R.v; let M = 0, a = 0, b = 0, d = 0, e = 0, f = 0, g = 0;
+  for (let k = 0; k < N.length; k++) { const i = N[k], w = m[i]; M += w; a += w * px[i]; b += w * py[i]; d += w * pz[i]; e += w * vx[i]; f += w * vy[i]; g += w * vz[i]; }
+  if (!(M > 0)) { R.ok = false; return; }
+  c[0] = a / M; c[1] = b / M; c[2] = d / M; v[0] = e / M; v[1] = f / M; v[2] = g / M; R.m = M;
+  let xx = 0, yy = 0, zz = 0, xy = 0, xz = 0, yz = 0, lx = 0, ly = 0, lz = 0;
+  for (let k = 0; k < N.length; k++) {
+    const i = N[k], w = m[i], x = px[i] - c[0], y = py[i] - c[1], z = pz[i] - c[2], p = vx[i] - v[0], q = vy[i] - v[1], r = vz[i] - v[2];
+    xx += w * (y * y + z * z); yy += w * (x * x + z * z); zz += w * (x * x + y * y); xy -= w * x * y; xz -= w * x * z; yz -= w * y * z;
+    lx += w * (y * r - z * q); ly += w * (z * p - x * r); lz += w * (x * q - y * p);
+  }
+  const A = yy * zz - yz * yz, B = xz * yz - xy * zz, C = xy * yz - xz * yy, D = xx * A + xy * B + xz * C, I = R.I;
+  R.ok = D > 1e-6 * M * M * M && isFinite(D); if (!R.ok) return;
+  I[0] = A / D; I[1] = I[3] = B / D; I[2] = I[6] = C / D; I[4] = (xx * zz - xz * xz) / D; I[5] = I[7] = (xy * xz - xx * yz) / D; I[8] = (xx * yy - xy * xy) / D;
+  for (let k = 0; k < 3; k++) R.om[k] = I[k * 3] * lx + I[k * 3 + 1] * ly + I[k * 3 + 2] * lz;
+}
+
+// ---------- once a frame ----------
+const sound = (s, y) => s.sceneKey === 'mars' ? 240 : s.sceneKey === 'titan' ? 194 : Math.sqrt(401.87 * (Math.max(216.65, (s.weather === 'snow' ? 268 : 288.15) - .0065 * Math.max(0, y))));
+const isa = y => (y < 11000 ? Math.pow(Math.max(.01, 1 - 2.25577e-5 * y), 4.2559) : .2971 * Math.exp((11000 - y) / 6341.6)) / Math.exp(-y / 8500);   // real density over the game's
+const ts = [0, 0, 0], d3 = [0, 0, 0];
+PHYS.on('both', 'frame', (s, dt) => {
+  const A = state(s), real = s.ph === 'real';
+  A.t -= dt; const key = s.player + '/' + s.actB.length; if (A.t <= 0 || key !== A.key) { A.t = .5; A.key = key; survey(s, A); }
+  A.adv[0] += s.wind[0] * dt; A.adv[2] += s.wind[2] * dt; A.dt = dt;
+  for (const R of A.R) {
+    R.push = false; R.ac[0] = R.ac[1] = R.ac[2] = 0; if (!s.awakeS[R.sid] || !R.N.length) { R.ok = false; continue; }
+    body(s, R); if (!R.ok) continue;
+    const c = R.c, v = R.v, W0 = s.wind; R.sea = false; R.gnd = -1e9;
+    if (s.ground) { const g = s.hFast(c[0], c[2]); R.sea = s.water > g; R.gnd = Math.max(g, s.water > -1e8 ? s.water : -1e9); } R.agl = R.gnd > -1e8 ? c[1] - R.gnd : 1e4;
+    if (real) airReal(s, A, R, dt, Math.hypot(v[0] - W0[0], v[1] - W0[1], v[2] - W0[2]));
+    else if (R.sid === s.player) arcade(s, A, R, dt);
+  }
+  if (real) pilot(s, A, dt);
+});
+function airReal(s, A, R, dt, V) {
+  const y = R.c[1], rho = s.rho; R.isa = 1; R.bk = 1; R.pg = 1; R.wv = 0; R.ck = 1; R.a = sound(s, y); R.mach = rho > .001 ? V / R.a : 0;
+  if (fAtm.on && rho > .001) {
+    if (rho > 1 && rho < 1.5) R.isa = isa(Math.max(0, y));
+    const M = R.mach; R.bk = R.isa * (M < .7 ? 1 : M < 1.1 ? 1 + 1.1 * ss((M - .7) / .4) : 1 + 1.1 / Math.sqrt(1 + (M - 1.1) * 1.8));
+    R.pg = M < .8 ? 1 / Math.sqrt(1 - M * M) : M < 1.2 ? 1.667 - (M - .8) * 1.5 : Math.min(1.067, 1.25 / Math.sqrt(M * M - 1)); R.pg = Math.min(1.5, R.pg);
+    R.wv = M < .72 ? 0 : M < 1.1 ? .045 * ss((M - .72) / .38) : .045 * Math.min(1, .458 / Math.sqrt(M * M - 1)); R.ck = 1 - .4 * ss((M - .8) / .2);
+    shock(s, A, R, dt, V);
+  }
+  gust(s, A, R);
+  const Q = R.M, om = R.om, k = Math.min(1, dt * 12); let mx = 0, my = 0, mz = 0;
+  for (const E of R.E) {
+    const e = E.e; E.k = 1; E.dv = 0; if (E.B.dead || !E.kind) continue;
+    const D = E.D, d = E.d; s.basis(e.b); s.localDir(e.b, D[0], D[1], D[2], d); s.blockVel(e.b, d3); E.k = R.isa;
+    const T = e.level > .001 ? Math.max(0, e.thrust || 0) : 0, ux = d3[0] - s.wind[0] - R.g[0], uy = d3[1] - s.wind[1] - R.g[1], uz = d3[2] - s.wind[2] - R.g[2], va = ux * d[0] + uy * d[1] + uz * d[2];
+    const cx = ux - va * d[0], cy = uy - va * d[1], cz = uz - va * d[2], rh = Math.max(.02, rho * Math.exp(-Math.max(0, y) / 8500) * R.isa), vt = Math.hypot(cx, cy, cz);
+    if (E.kind === 1 && fProp.on && rho > .001 && T > 0) {
+      const vp = Math.max(0, va); E.dv = Math.sqrt(vp * vp + 2 * T / (rh * E.A)) - vp;
+      const q = -E.dir * T * (vp + E.dv / 2) / (.75 * E.w), pf = -E.dir * T * E.r * .6 / 140 * Math.min(1, 40 / Math.max(vt, 1)), gy = -E.dir * E.Ip * E.w * e.level;
+      // torque about the shaft; P-factor (the blade going down bites harder); a turning shaft pushes back at right angles
+      mx += q * d[0] + pf * cx + gy * (om[1] * d[2] - om[2] * d[1]); my += q * d[1] + pf * cy + gy * (om[2] * d[0] - om[0] * d[2]); mz += q * d[2] + pf * cz + gy * (om[0] * d[1] - om[1] * d[0]);
+    } else if (E.kind === 2 && fJet.on) {
+      const L = Math.max(0, e.level); E.n += L > E.n ? Math.min(L - E.n, dt * (.12 + .45 * E.n)) : Math.max(L - E.n, -dt * .5);
+      const M = R.a ? Math.max(0, va) / R.a : 0; E.k *= (L > .001 ? Math.min(1, E.n / L) : 1) * cl(1 - .28 * M + .3 * M * M, .85, 1.3);   // inlet drag first, then ram
+    } else if (E.kind === 4 && fHeli.on && T > 0 && d[1] > .3) {
+      const vh = Math.sqrt(T / (2 * rh * E.A)) + .1, x = -va / vh, tip = e.rx && e.rx.d.e ? e.rx.d.e.tipM * 3.4 : 210;
+      E.vrs += (ss((x - .55) / .4) * (1 - ss((x - 1.6) / .5)) * (1 - ss((vt / vh - .4) / .6)) - E.vrs) * Math.min(1, dt * 3);   // in its own downwash
+      const lift = .95 + .15 * ss(vt / (1.6 * vh)) - .05 * ss((vt - 45) / 30), climb = e.type === 'rotor' && va > 0 ? 1 / (1 + .35 * va / vh) : 1; E.rb = cl((vt - .34 * tip) / 22, 0, 1.4);
+      const n = E.vrs * Math.sin(s.time * 23 + R.ph) * .12; E.k *= lift * climb * (1 - .42 * E.vrs + n) * (1 - .28 * E.rb);
+      if (E.rb > 0 && vt > 1) { const f = T * E.r * .07 * E.rb / vt; mx += f * (-cx + .7 * (cy * d[2] - cz * d[1])); my += f * (-cy + .7 * (cz * d[0] - cx * d[2])); mz += f * (-cz + .7 * (cx * d[1] - cy * d[0])); }   // the blade going back stalls: rolls and pitches up
+    }
+  }
+  Q[0] += (mx - Q[0]) * k; Q[1] += (my - Q[1]) * k; Q[2] += (mz - Q[2]) * k;
+  R.push = Math.abs(Q[0]) + Math.abs(Q[1]) + Math.abs(Q[2]) > 1; if (R.push) turnBy(R, Q, 4);
+}
+function turnBy(R, Q, max) {   // moment (N m) to angular acceleration, limited
+  const I = R.I, a = R.al; for (let k = 0; k < 3; k++) a[k] = I[k * 3] * Q[0] + I[k * 3 + 1] * Q[1] + I[k * 3 + 2] * Q[2];
+  const l = Math.hypot(a[0], a[1], a[2]); if (l > max) { a[0] *= max / l; a[1] *= max / l; a[2] *= max / l; } if (!isFinite(l)) a[0] = a[1] = a[2] = 0;
+}
+// the cloud round a vehicle close to the speed of sound, and the bang as it goes through
+function shock(s, A, R, dt, V) {
+  const M = R.mach, v = R.v; if (R.sid !== s.player) return;
+  if (M > .94 && M < 1.08 && V > 1) {
+    const x = v[0] / V, y = v[1] / V, z = v[2] / V, l = Math.hypot(x, z) || 1, r = 1.5 + Math.cbrt(R.N.length / 8) * .8;
+    for (let k = 0; k < 4; k++) { const a = Math.random() * 6.283, p = Math.cos(a) * r, q = Math.sin(a) * r, rx = -z / l * p - x * y / l * q, ry = l * q, rz = x / l * p - z * y / l * q; s.puff(R.c[0] + rx - x, R.c[1] + ry - y, R.c[2] + rz - z, 'gas', v[0] * .93 + rx * 3, v[1] * .93 + ry * 3, v[2] * .93 + rz * 3, .9, .22); }
+  }
+  A.boomT -= dt;
+  if (M > 1.02 && !A.sup) { A.sup = true; if (A.boomT <= 0) { A.boomT = 6; s.shake = Math.max(s.shake, .5); const S = W.Sound; if (S && S.thunder) S.thunder(35); for (let k = 0; k < 22; k++) { const a = k / 22 * 6.283; s.puff(R.c[0], R.c[1], R.c[2], 'gas', v[0] * .8 + Math.cos(a) * 26, v[1] * .8 + Math.sin(a) * 26, v[2] * .8 + Math.cos(a * 2) * 6, 1.4, .5); } } } else if (M < .97) A.sup = false;
+}
+
+// ---------- Ultra realistic: the force on each wing panel, worked out again ----------
+const DEF = [0, 0, 0];
+PHYS.on('real', 'aero', s => {
+  const A = state(s), P = A.P, rho = s.rho; if (rho <= 0) return;
+  const baf = s.baf, bc = s.bc, ax = s.bax, W0 = s.wind, dt = Math.min(.02, A.h * 4), t = s.time + (s.subN % 64) * A.h, stall = fStall.on, span = fSpan.on, turb = fTurb.on;
+  for (const R of A.R) { R._b = 0; if (R.ok && R.bk !== 1) for (const b of R.blocks) { const B = s.blocks[b]; if (B.dead || B.aero >= 2 || B.cw) continue; baf[b * 3] *= R.bk; baf[b * 3 + 1] *= R.bk; baf[b * 3 + 2] *= R.bk; } }
+  for (let i = 0; i < P.length; i++) {
+    const p = P[i], B = p.B, R = p.R; if (B.dead || B.ghost || !R.ok || B.sid !== R.sid) continue;
+    const b = p.b, o = b * 3, y = bc[o + 1]; if (y < s.water - .2) continue;
+    const v = s.blockVel(b, DEF), g = R.g, G = R.gg; let wx = W0[0] * R.sh - v[0], wy = W0[1] - v[1], wz = W0[2] * R.sh - v[2];
+    if (turb) { const X0 = bc[o] - R.c[0], Y0 = y - R.c[1], Z0 = bc[o + 2] - R.c[2]; wx += g[0] + G[0] * X0 + G[1] * Y0 + G[2] * Z0; wy += g[1] + G[3] * X0 + G[4] * Y0 + G[5] * Z0; wz += g[2] + G[6] * X0 + G[7] * Y0 + G[8] * Z0; }
+    const E = p.E; if (E && E.dv > .5) {   // in the propwash: faster air, turning with the blades
+      const d = E.d, j = E.e.b * 3, x = bc[o] - bc[j], q = y - bc[j + 1], z = bc[o + 2] - bc[j + 2], f = E.dv * .6, w = E.dir * E.dv * (p.up ? .012 : .05);
+      wx += -d[0] * f + w * (d[1] * z - d[2] * q); wy += -d[1] * f + w * (d[2] * x - d[0] * z); wz += -d[2] * f + w * (d[0] * q - d[1] * x);
+    }
+    const rh = rho * Math.exp(-Math.max(0, y) / 8500) * R.isa, hb = p.up && span ? Math.max(.03, (y - R.gnd) / p.sp) : 9, q16 = 256 * hb * hb, gi = hb < 2 ? q16 / (1 + q16) : 1, gl = hb < 1.5 ? 1 + .16 * Math.exp(-4.5 * hb) : 1;
+    if (B.cw) { s.cwingForce(b, B, wx, wy, wz, rh, d3, false); const u = ss((Math.abs(B.alpha) - .23) / .08); if (u > R._b) R._b = u; const n = (stall ? 1 + .12 * u * Math.sin(t * 58 + p.side * 1.3 + R.ph) : 1) * gl; baf[o] = d3[0] * n; baf[o + 1] = d3[1] * n; baf[o + 2] = d3[2] * n; continue; }
+    const o9 = b * 9, c = o9 + B.wc * 3, n = o9 + B.wn * 3, cx = ax[c], cy = ax[c + 1], cz = ax[c + 2], nx = ax[n], ny = ax[n + 1], nz = ax[n + 2];
+    let sx = ny * cz - nz * cy, sy = nz * cx - nx * cz, sz = nx * cy - ny * cx; const sl = Math.sqrt(sx * sx + sy * sy + sz * sz) || 1; sx /= sl; sy /= sl; sz /= sl;
+    const w = wx * sx + wy * sy + wz * sz, qx = wx - w * sx, qy = wy - w * sy, qz = wz - w * sz, V2 = qx * qx + qy * qy + qz * qz; if (V2 < .04) { baf[o] = baf[o + 1] = baf[o + 2] = 0; continue; }
+    const V = Math.sqrt(V2), flap = B.aero === 3; let al = Math.atan2(qx * nx + qy * ny + qz * nz, -(qx * cx + qy * cy + qz * cz)) + (flap ? B.def * R.ck : 0); if (al > Math.PI) al -= 2 * Math.PI; else if (al < -Math.PI) al += 2 * Math.PI;
+    B.alpha = al; const aa = Math.abs(al), S = Math.sin(al), lin = cl(((flap ? 0 : B.cl0) + 4.6 * al) * R.pg * gl, -1.9, 1.9);
+    // separation: it starts later than it lets go (hysteresis), and takes a moment
+    const u = ss((aa - p.on) / .13); let sep = p.sep;
+    if (stall) { const dn = ss((aa - p.on + .075) / .13), T = sep < u ? u : sep > dn ? dn : sep; sep += (T - sep) * Math.min(1, dt / (.06 + 2.5 / V)); if (!(sep >= 0)) sep = 0; } else sep = u;
+    if (aa > 1.57) sep = 1; p.sep = sep;
+    const k = span ? .007 + p.K * gi : .045; let CL = lin * (1 - sep) + 1.05 * Math.sin(2 * al) * sep, CD = (.012 + k * lin * lin) * (1 - sep) + (.03 + 1.25 * S * S) * sep + R.wv;
+    if (p.up && V > 7) { const e = Math.max(ss((aa - p.on + .045) / .05) * .5, sep); if (e > R._b && !flap) R._b = e; if (stall && e > 0) CL *= 1 + .15 * e * (Math.sin(t * 57 + p.side * 1.1 + R.ph) * .6 + Math.sin(t * 91 + p.y * 2) * .4); }
+    let lx = sy * qz - sz * qy, ly = sz * qx - sx * qz, lz = sx * qy - sy * qx; const ll = Math.sqrt(lx * lx + ly * ly + lz * lz) || 1, q = .5 * rh * V2 * (B.area || 1), fl = q * CL / ll, fd = q * CD / V, sk = .5 * rh * .01 * Math.abs(w) * w;
+    baf[o] = fl * lx + fd * qx + sk * sx; baf[o + 1] = fl * ly + fd * qy + sk * sy; baf[o + 2] = fl * lz + fd * qz + sk * sz;
+  }
+  for (const R of A.R) R.buf += (R._b - R.buf) * .15;
+});
+PHYS.on('both', 'thrust', (s, e, B, T) => e._air && s.phs && s.ph === 'real' ? T * e._air.k : T);
+
+// ---------- every substep: the couple and the shared push, on every node by its mass ----------
+PHYS.on('both', 'forces', (s, h) => {
+  const A = s.phs && s.phs.air; if (!A) return; A.h = h;
+  for (let r = 0; r < A.R.length; r++) {
+    const R = A.R[r]; if (!R.ok || !R.push) continue;
+    const c = R.c, N = R.N, a = R.al, u = R.ac, nm = s.nm, px = s.px, py = s.py, pz = s.pz, fx = s.fx, fy = s.fy, fz = s.fz, a0 = a[0], a1 = a[1], a2 = a[2], u0 = u[0], u1 = u[1], u2 = u[2];
+    c[0] += R.v[0] * h; c[1] += R.v[1] * h; c[2] += R.v[2] * h; const c0 = c[0], c1 = c[1], c2 = c[2];
+    for (let k = 0; k < N.length; k++) { const i = N[k], m = nm[i], x = px[i] - c0, y = py[i] - c1, z = pz[i] - c2; fx[i] += m * (u0 + a1 * z - a2 * y); fy[i] += m * (u1 + a2 * x - a0 * z); fz[i] += m * (u2 + a0 * y - a1 * x); }
+  }
+});
+
+// ---------- the pilot: G, grey-out and weaker arms ----------
+const vig = document.createElement('div'); vig.id = 'phGrey'; vig.setAttribute('aria-hidden', 'true');
+vig.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:1;opacity:0;background:radial-gradient(ellipse at center, rgba(8,10,14,.25) 0%, rgba(8,10,14,.6) 45%, rgba(4,5,8,.96) 100%)';
+{ const a = document.getElementById('app'); if (a) a.appendChild(vig); } let shown = 0;
+const grey = v => { v = v < .01 ? 0 : Math.round(v * 50) / 50; if (v !== shown) { shown = v; vig.style.opacity = v; } };
+function pilot(s, A, dt) {
+  const f = s.frame, v = s.vel; let nz = 1;
+  if (f && A.pv && dt > 0) { nz = (((v[0] - A.pv[0]) * f[3] + (v[1] - A.pv[1]) * f[4] + (v[2] - A.pv[2]) * f[5]) / dt + s.g * f[4]) / 9.81; }
+  A.pv = [v[0], v[1], v[2]]; if (!isFinite(nz)) nz = 1; A.nz += (cl(nz, -12, 14) - A.nz) * Math.min(1, dt * 7);
+  const fly = fPilot.on && X.flyer && X.airT > .8, over = fly ? Math.max(0, A.nz - 4.8, (-A.nz - 2.5) * 1.3) : 0;
+  A.blood = cl(A.blood + (over > 0 ? -over * .085 : .3) * dt, 0, 1); A.fade = ss((.75 - A.blood) / .75);
+}
+// drawing it is left to the view, so it also clears when you leave the world or the mode
+Naval.on('view', (view, s) => { const A = s && s.ph === 'real' && s.phs && s.phs.air; grey(A && app.mode === 'run' && !UP.foot() && !UP.replay() ? A.fade * .78 : 0); });
+PHYS.on('real', 'input', (s, dt, I) => {
+  const A = state(s), P = A.R.find(R => R.sid === s.player); if (P && P.buf > .25 && X.airT > .8 && fStall.on) s.shake = Math.max(s.shake, .1 * P.buf);
+  if (A.fade > .02 && X.airT > .8) { const k = 1 - .55 * A.fade; I.pitch *= k; I.roll *= k; I.yaw *= k; }
+});
+const mineR = s => { const A = s.phs && s.phs.air; return A && A.R.find(R => R.sid === s.player && R.ok); };
+PHYS.hud('real', 'airg', s => X.flyer && X.airT > .8 && fPilot.on ? {label: 'G', value: s.phs.air.nz.toFixed(1), bar: s.phs.air.blood, warn: s.phs.air.blood < .7} : null);
+PHYS.hud('real', 'airmach', s => { const R = fAtm.on && mineR(s); return R && R.mach > .5 && X.air ? {label: 'Mach', value: R.mach.toFixed(2), warn: R.mach > .85 && R.mach < 1.1} : null; });
+PHYS.hud('real', 'airstall', s => { const R = mineR(s); if (!R || !X.flyer || X.airT < .8) return null; if (fHeli.on && R.E.some(E => E.vrs > .3)) return {label: 'Rotor', value: 'own wash', warn: true}; if (fHeli.on && R.E.some(E => E.rb > .1)) return {label: 'Rotor', value: 'too fast', warn: true}; return !R.rotor && R.wing >= 4 && R.buf > .2 ? {label: 'Wing', value: R.buf > .55 ? 'stall' : 'buffet', warn: true} : null; });
+
+// ---------- Arcade ----------
+const kind = R => R.rotor ? 'heli' : R.balloon ? 'blimp' : R.wing >= 4 && R.area * 350 > R.m && R.fw >= R.up && R.fw > 0 ? 'plane' : R.rocket && R.up > R.m * 8 ? 'rocket' : '';
+let easyT = 0, easy = false;
+PHYS.on('arcade', 'input', (s, dt, I) => {
+  const A = state(s), R = mineR(s), f = s.frame; A.on = false; if (!R || !f || UP.foot() || (s.structs[s.player] || {}).foe || s.empT > 0) return;
+  const K = A.kind = kind(R), v = s.vel, om = s.omega, sp = Math.hypot(v[0], v[1], v[2]), stick = cl(I.stickP === undefined ? I.pitch + (app.trim || 0) : I.stickP, -1, 1), side = cl(I.roll, -1, 1);
+  if ((easyT -= dt) <= 0) { easyT = 1; easy = UP.ld('wreckworks3d.easyfly', false) === true; }
+  A.stick = stick; A.thr = I.throttle; const air = X.airT > .15 || X.gap > 1; if (!air) { A.thI = 0; A.airT = 0; if (A.int) A.int[0] = A.int[1] = A.int[2] = 0; } else A.airT = (A.airT || 0) + dt;
+  if (!K || !(s.rho > .001) || !s.ground) return;
+  if (K === 'heli') {
+    // near hover power it holds its height; above and below that the throttle sets how fast it climbs or sinks
+    if (!aHover.on || !air || I.throttle < .06) return; let Tm = 0; for (const E of R.E) if (E.kind === 4 && E.D[1] > .5) Tm += E.e.level > .1 && E.e.thrust > 0 ? E.e.thrust / E.e.level : E.e.T || 0;
+    if (!(Tm > 0)) return; const hv = s.mass * s.g / (Tm * Math.max(.6, f[4])), d = I.throttle - s.mass * s.g / Tm, want = Math.abs(d) < .1 ? 0 : (d - Math.sign(d) * .1) * (d > 0 ? 34 : 16);
+    I.throttle = cl(hv * (1 + (want - v[1]) * .16), .05, 1); return;
+  }
+  if (!aSteady.on || !air || (K !== 'plane' && K !== 'rocket')) return;
+  const phi = Math.atan2(-f[7], f[4]), th = Math.asin(cl(f[1], -1, 1)), W_ = A.want || (A.want = [0, 0, 0]);
+  if (K === 'rocket') { const g = 1.6; W_[0] = cl((side * .6 - phi) * g, -1.2, 1.2) * cl(Math.cos(th) * 2, 0, 1); W_[1] = -cl(I.yaw, -1, 1) * .8; W_[2] = cl((-stick * .6 - th) * g, -1.2, 1.2); A.auth = .7; A.on = true; A.turn = 0; return; }
+  const vf = v[0] * f[0] + v[1] * f[1] + v[2] * f[2], vu = v[0] * f[3] + v[1] * f[4] + v[2] * f[5], vr = v[0] * f[6] + v[1] * f[7] + v[2] * f[8], al = sp > 4 ? Math.atan2(-vu, Math.max(1, vf)) : 0, slip = sp > 6 ? cl(Math.atan2(vr, Math.max(1, vf)), -.6, .6) : 0;
+  A.auth = cl((sp / 20) ** 2, .4, 1) * Math.min(1, A.airT / .5); A.on = true; A.mild = easy; A.slip = slip;
+  const loop = f[4] < .35 && Math.abs(stick) > .3, bs = PHYS.boost(s) > .3 && side; let p;
+  if (bs) p = side * 4.2; else if (loop) p = side * 1.2; else p = side ? cl((side * 1.13 - phi) * 2.6, -2.4, 2.4) : cl(-phi * 1.5, -1.1, 1.1);
+  p *= bs ? 1 : cl(Math.cos(th) * 1.6, 0, 1);
+  const lim = cl(phi, -1.13, 1.13), w = loop || bs ? 0 : 1.25 * s.g * Math.tan(lim) / Math.max(sp, 16) * cl(Math.cos(th) * 1.5, 0, 1); A.turn = w;
+  let q = w * Math.sin(phi), up = 0;   // up: how fast the nose should rise against the horizon
+  if (Math.abs(stick) > .05) { q -= stick * Math.min(1.35, 5.2 * 9.81 / Math.max(sp, 20)); A.thI *= 1 - dt; }
+  else { const e = cl(-v[1] / Math.max(sp, 14), -.5, .5); A.thI = cl(A.thI + e * dt * .5, -.12, .22); const lo = aSoft.on && X.gap < 9 && v[1] < 0 ? .07 : -.35; up = cl((cl(A.thI + e * .7, lo, .35) - th) * (lo > 0 ? 2.5 : 1.4), -.5, .5); q += up * Math.cos(phi); }
+  if (sp > 6 && X.gap > 5) { q = Math.min(q, (.22 - al) * 4); q = Math.max(q, (-.17 - al) * 4); }   // never past the stall: it sinks instead
+  const y = -w * Math.cos(phi) - cl(I.yaw, -1, 1) * .7 - slip * 1.6 + up * Math.sin(phi); W_[0] = p; W_[1] = y; W_[2] = q;
+  if (easy) return;   // easy flying has the stick: only steady what it does
+  I.roll = cl((p - om[0]) * .7 + p * .15, -1, 1); I.pitch = cl(-(q - om[2]) * 2, -1, 1) - (app.trim || 0) * .7; I.yaw = cl(-(y - om[1]) * .7, -1, 1);
+});
+function arcade(s, A, R, dt) {
+  const f = s.frame, ac = R.ac, v = R.v, al = R.al, bo = PHYS.boost(s); al[0] = al[1] = al[2] = 0; if (!f || (s.structs[s.player] || {}).foe) return;
+  const K = kind(R), g = s.g, sp = Math.hypot(v[0], v[1], v[2]), air = X.airT > .15 || X.gap > 1, gas = s.rho > .001 && s.ground;
+  if (bo > 0 && (K || ((s.g === 0 || !s.ground) && !R.sea))) {
+    const a = 9 * bo * cl((230 - sp) / 90, 0, 1), up = K === 'rocket'; let x = f[up ? 3 : 0], y = f[up ? 4 : 1], z = f[up ? 5 : 2]; if (K === 'heli') { const l = Math.hypot(x, z) || 1; x /= l; z /= l; y = 0; } const m = K === 'heli' ? .7 : 1; ac[0] += x * a * m; ac[1] += y * a * m; ac[2] += z * a * m;
+  }
+  if (gas && K === 'plane' && aTake.on && !air && A.thr > .5 && sp < 45) {
+    let T = 0; for (const E of R.E) if (E.D[0] > .5) T += Math.max(0, E.e.thrust || 0); const a = Math.min(10, .45 * T / s.mass) * cl((45 - sp) / 15, 0, 1); ac[0] += f[0] * a; ac[2] += f[2] * a;
+    if (A.stick < -.1 && sp > 12) ac[1] += g * .5 * cl((sp - 12) / 12, 0, 1) * -A.stick;
+  }
+  if (gas && K === 'plane' && !air && aSoft.on && sp > 2 && f[4] > .5) {   // rolling out: hard braking or a dropped wing doesn't tip it over
+    const o = R.om, pit = f[1] < -.05 ? cl((-.05 - f[1]) * 60 - (o[0] * f[6] + o[1] * f[7] + o[2] * f[8]) * 6, 0, 14) : 0, rl = Math.abs(f[7]) > .07 ? cl((f[7] - Math.sign(f[7]) * .07) * 60 - (o[0] * f[0] + o[1] * f[1] + o[2] * f[2]) * 6, -14, 14) : 0;
+    for (let i = 0; i < 3; i++) al[i] = f[6 + i] * pit + f[i] * rl;
+  }
+  if (gas && A.on && air && aSteady.on) {
+    const w = A.want, o = R.om, mild = A.mild && K === 'plane', k = (mild ? 1.5 : 6) * A.auth, a0 = o[0] * f[0] + o[1] * f[1] + o[2] * f[2], a1 = o[0] * f[3] + o[1] * f[4] + o[2] * f[5], a2 = o[0] * f[6] + o[1] * f[7] + o[2] * f[8];
+    const J = A.int || (A.int = [0, 0, 0]);
+    // the steady part works off whatever the wings push back with; it fades in with the speed and is small next to what a hard turn needs
+    J[0] = mild ? 0 : cl(J[0] + (w[0] - a0) * dt * 14, -8, 8) * (1 - dt); J[1] = mild ? 0 : cl(J[1] + (w[1] - a1) * dt * 25, -10, 10) * (1 - dt); J[2] = mild ? 0 : cl(J[2] + (w[2] - a2) * dt * 45, -24, 24) * (1 - dt);
+    const x = mild ? 0 : cl((w[0] - a0) * k * 2.4, -32, 32) + J[0] * A.auth, y = cl((w[1] - a1) * k * (mild ? 1 : 1.6), -8, 8) + J[1] * A.auth, z = mild ? 0 : cl((w[2] - a2) * k * 2.5, -16, 16) + J[2] * A.auth; for (let i = 0; i < 3; i++) al[i] = x * f[i] + y * f[3 + i] + z * f[6 + i];
+    if (K === 'plane' && !mild) {
+      const vr = v[0] * f[6] + v[1] * f[7] + v[2] * f[8], fly = cl(sp / 22, 0, 1) ** 2, S = cl(-vr * 1.2, -8, 8) * A.auth; ac[0] += f[6] * S; ac[1] += f[7] * S; ac[2] += f[8] * S;
+      if (A.turn && f[4] > .1) {   // the pull round a turn, and the lift a banked wing gives away
+        const l = Math.hypot(v[0], v[2]) || 1, phi = Math.atan2(-f[7], f[4]), c = cl(A.turn * Math.max(sp, 16) - g * Math.sin(cl(phi, -1.13, 1.13)), -18, 18) * fly * .9; ac[0] += -v[2] / l * c; ac[2] += v[0] / l * c; ac[1] += (g * (1 - f[4]) * .95 + (Math.abs(A.stick) < .1 ? cl(-v[1] * .9, 0, 7) : 0)) * fly;
+      }
+      if (A.stick < -.1) { const n = -A.stick * 1.3 * g * fly; ac[0] += f[3] * n; ac[1] += f[4] * n; ac[2] += f[5] * n; }   // pulls tighter than the wings alone could
+      if (A.thr > .5 && f[1] > 0) { const n = g * f[1] * .6 * cl((90 - sp) / 40, 0, 1); ac[0] += f[0] * n; ac[1] += f[1] * n; ac[2] += f[2] * n; }   // climbs without losing its speed
+    }
+  }
+  if (gas && air && aSoft.on && K && K !== 'blimp' && f[4] > .7 && X.gap < 14 && v[1] < 0 && !(A.stick > .5 && sp > 25)) { const lim = -(.8 + X.gap * .5); if (v[1] < lim) ac[1] += Math.min((lim - v[1]) * 9, 2.4 * g); }
+  R.push = true;
+}
+PHYS.hud('arcade', 'airhold', s => { const A = s.phs && s.phs.air; return A && A.kind === 'heli' && aHover.on && X.airT > .8 && A.thr > .06 && Math.abs(s.vel[1]) < 1.5 ? {label: 'Height', value: 'held'} : null; });
+UP.help('Flying in each physics mode', '<b>Arcade</b>: bank and the plane turns; let go and it levels out; hold boost and a side to roll right over. Helicopters hold their height near hover power. <b>Ultra realistic</b>: a shake means the wing is about to stall, so ease the nose down. Propeller planes swing left at full power and low speed: use Q and E. Don’t drop a helicopter straight down fast: fly forward out of your own wash.');
+})(); } catch (e) { console.error('upgrade 72-air.js:', e); }
+// ---- game/up/73-sea.js ----
+try { (function () {
+// Upgrades: sea physics for the Arcade and Ultra realistic modes. The naval modules already do buoyancy, hull drag, flooding,
+// screws, rudders, sails and ballast; this adds what they leave out. Once a frame look() works out each vessel's mass, axes,
+// spin and how she sits in the water; the effects turn that into one push and one turning effort for the whole hull, and the
+// forces hook gives every node its share (its mass x (a + alpha x r)): that strains no joint, and the turning part is a pure couple.
+const G9 = 9.81, sm = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const R = (id, n, d) => PHYS.feature('real', id, n, d), A = (id, n, d) => PHYS.feature('arcade', id, n, d);
+const fWave = R('seawave', 'Hull speed', 'A hull makes its own waves: drag climbs steeply near the speed set by its length'),
+  fPlane = R('seaplane', 'Planing', 'Light fast hulls climb over their bow wave and skim'),
+  fMass = R('seamass', 'Water weight', 'A ship has to shift the water round her: slower to start, stop and turn'),
+  fRoll = R('searoll', 'Rolling', 'Ships roll at their own pace and lean outward in a turn'),
+  fSlam = R('seaslam', 'Slamming', 'A bow that lifts clear of a wave hits hard coming down'),
+  fProp = R('seaprop', 'Cavitation', 'Propellers lose grip when pushed hard at low speed or near the surface, and walk the stern sideways going astern'),
+  fShal = R('seashallow', 'Shallow water', 'Close to the bottom a hull squats and drags'),
+  fCur = R('seacurrent', 'Currents', 'A gentle current in open sea'),
+  fSub = R('seasub', 'Deep pressure', 'Pressure squeezes a submarine, so she gets heavier as she goes down; colder layers hold her up');
+const aGo = A('seago', 'Quick boats', 'More push off the line, tighter turns and quicker stops afloat'),
+  aSkip = A('seaskip', 'Wave skipping', 'Small boats plane early, hop off waves and land level'),
+  aUp = A('seaup', 'Stay upright', 'Flatter turns, and a capsized boat rolls back over by herself'),
+  aSub = A('seahold', 'Easy depth', 'Submarines hold their depth when you let go, with or without a trim computer');
+
+// speed (m/s) at which each propeller has nothing left to bite on; the ones not here don't cavitate
+const PITCH = {marine: 26, screw: 26, bigscrew: 23, outboard: 27, azipod: 18};
+const AFLOAT = b => { const t = b.bt; return t.eng === 'marine' || !!t.naval && !!(t.hull || t.wt || t.eng || t.sail || t.bal || t.foil); };
+
+const ST = s => { const p = PHYS.st(s); return p.sea || (p.sea = {V: new Map(), L: [], fr: 0}); };
+function layout(s, S, V, live) {
+  const N = V.N = new Int32Array(live * 8); let n = 0, naval = 0; V.live = live; V.nb = S.blocks.length; V.eng = []; V.soft = []; V.foil = false; V.sail = false; V.ref = -1;
+  for (const b of S.blocks) {
+    const B = s.blocks[b]; if (B.dead) continue; for (let q = 0; q < 8; q++) N[n++] = B.n[q];
+    if (AFLOAT(B)) naval++; if (B.bt.foil) V.foil = true; if (B.bt.sail) V.sail = true;
+    if (B.t === 'cockpit' || B.bt.seat) V.ref = b; else if (V.ref < 0) V.ref = b;
+  }
+  for (const e of s.engines) { const B = s.blocks[e.b]; if (!B.dead && B.sid === S.id && !e.ghost && (e.type === 'marine' || Naval.engines[e.type])) V.eng.push(e); }
+  V.ship = naval > 0;
+  // A foam stem is torn off by the first wave it digs into. Here its load goes to the hull as a whole: the block itself feels
+  // a twelfth of the drag and a quarter of the lift, and stem() below puts the rest on the ship as one push at the same place
+  if (V.ship && s.ph) for (const b of S.blocks) { const B = s.blocks[b]; if (B.dead || B.mat !== 'foam' || B.aero !== 1 || !(B.exp & 1) || B.cdF && !B._stem) continue; if (!B._stem) { B._stem = true; B.cdF = [.08, .08, .15, .15, .15, .15]; B.cdR = B.cdF; B._lift = .75 * (B.vol0 || 0); if (B.vol0) { B.vol0 *= .25; for (let q = 0; q < 8; q++) s.nvol[B.n[q]] *= .25; } } V.soft.push(b); }
+}
+function look(s, S, dt) {
+  const D = ST(s); let V = D.V.get(S.id);
+  if (!V) D.V.set(S.id, V = {sid: S.id, live: -1, age: 0, c: [0, 0, 0], v: [0, 0, 0], a: [0, 0, 0], al: [0, 0, 0], F: [1, 0, 0], U: [0, 1, 0], S: [0, 0, 1], wv: [0, 0, 0], L: 0, B: 1, T: .3, air: 0, tip: 0, slam: 0, bd: 0, out: 0, hd: 1e9, ht: 0, cav: 0, vent: 0, thr: 0, pw: 1, hs: 0, on: false});
+  V.fr = D.fr; V.on = false;
+  let live = 0; for (const b of S.blocks) if (!s.blocks[b].dead) live++;
+  if (!live) return null; if (live !== V.live || S.blocks.length !== V.nb) layout(s, S, V, live);
+  if (!V.ship) return null;
+  let ref = S.id === s.player && s.ref >= 0 && !s.blocks[s.ref].dead && s.blocks[s.ref].sid === S.id ? s.ref : V.ref; if (s.blocks[ref].dead) return null;
+  s.basis(ref); const bx = s.bax, o = ref * 9, F = V.F, U = V.U, H = V.S; for (let k = 0; k < 3; k++) { F[k] = bx[o + k]; U[k] = bx[o + 3 + k]; H[k] = bx[o + 6 + k]; }
+  const {nm, px, py, pz, vx, vy, vz, nvol, nsea} = s, N = V.N; let M = 0, x = 0, y = 0, z = 0, a = 0, b = 0, c = 0;
+  for (let k = 0; k < N.length; k++) { const i = N[k], m = nm[i]; if (m > 1e8) continue; M += m; x += px[i] * m; y += py[i] * m; z += pz[i] * m; a += vx[i] * m; b += vy[i] * m; c += vz[i] * m; }
+  if (!(M > 1)) return null; x /= M; y /= M; z /= M; a /= M; b /= M; c /= M;
+  V.M = M; V.c[0] = x; V.c[1] = y; V.c[2] = z; V.v[0] = a; V.v[1] = b; V.v[2] = c;
+  // in the ship's own axes: inertia, spin, the part under water
+  let Ix = 1, Iy = 1, Iz = 1, Lx = 0, Ly = 0, Lz = 0, wet = 0, x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9, dr = 0, cr = 0, xx = -1e9, bow = -9, lo = 1e9;
+  for (let k = 0; k < N.length; k++) {
+    const i = N[k], m = nm[i]; if (m > 1e8) continue; const X = px[i] - x, Y = py[i] - y, Z = pz[i] - z, P = vx[i] - a, Q = vy[i] - b, W = vz[i] - c;
+    const f = X * F[0] + Y * F[1] + Z * F[2], u = X * U[0] + Y * U[1] + Z * U[2], r = X * H[0] + Y * H[1] + Z * H[2];
+    const vf = P * F[0] + Q * F[1] + W * F[2], vu = P * U[0] + Q * U[1] + W * U[2], vr = P * H[0] + Q * H[1] + W * H[2];
+    Ix += m * (u * u + r * r); Iy += m * (f * f + r * r); Iz += m * (f * f + u * u); Lx += m * (u * vr - r * vu); Ly += m * (r * vf - f * vr); Lz += m * (f * vu - u * vf);
+    const d = nsea[i] - py[i]; if (py[i] < lo) lo = py[i];
+    if (d > 0) { wet++; if (f < x0) x0 = f; if (f > x1) x1 = f; if (r < z0) z0 = r; if (r > z1) z1 = r; if (d > dr) dr = d; cr += 4 * m * r * r; }
+    if (nvol[i] > .02) { if (f > xx + .6) { xx = f; bow = d; } else if (f > xx - .9) { if (f > xx) xx = f; if (d > bow) bow = d; } }
+  }
+  V.Ix = Ix; V.Iy = Iy; V.Iz = Iz; V.p = Lx / Ix; V.yr = Ly / Iy; V.q = Lz / Iz;   // spin about forward (right side down is +), up (left is +) and right (bow up is +)
+  V.lo = lo; V.wet = wet / N.length; V.bow = bow; V.bx = xx; V.cr = cr; const e = V.age ? Math.min(1, dt * 2) : 1;
+  if (wet) { V.L += (Math.max(1, x1 - x0) - V.L) * e; V.B += (Math.max(1, z1 - z0) - V.B) * e; V.T += (Math.max(.1, dr) - V.T) * e; }
+  const hl = Math.hypot(F[0], F[2]); V.fx = hl > .05 ? F[0] / hl : 1; V.fz = hl > .05 ? F[2] / hl : 0;   // ahead, laid flat; right is (-fz, fx)
+  V.u = a * V.fx + c * V.fz; V.s = -a * V.fz + c * V.fx;
+  V.a[0] = V.a[1] = V.a[2] = V.al[0] = V.al[1] = V.al[2] = 0;
+  // engines: how hard they push ahead, all told
+  let T = 0, lv = 0; for (const q of V.eng) { const B = s.blocks[q.b]; if (B.dead) continue; const t = q.type === 'marine' ? q.T0 = Math.abs(q.level || 0) * 5500 : q.nT || 0, d = q.nd; T += d ? t * (d[0] * V.fx + d[2] * V.fz) : t; lv += q.type === 'marine' ? q.level || 0 : Math.abs(B.nL || 0); }
+  V.Tn = T; V.thr = V.eng.length ? Math.min(1, lv / V.eng.length) : 0;
+  if ((V.ht -= dt) <= 0) { V.ht = .25; V.hd = s.ground ? s.water - (s.hFast ? s.hFast(x, z) : s.terrain.h(x, z)) : 1e9; if (!isFinite(V.hd)) V.hd = 1e9; }
+  V.age++; return V;
+}
+// accelerations in the ship's flat axes and spin accelerations about her own axes
+const ahead = (V, x) => { V.a[0] += V.fx * x; V.a[2] += V.fz * x; }, side = (V, x) => { V.a[0] -= V.fz * x; V.a[2] += V.fx * x; };
+const spin = (V, X, k) => { V.al[0] += X[0] * k; V.al[1] += X[1] * k; V.al[2] += X[2] * k; };
+function done(V, D) {
+  const a = V.a, l = V.al, p = Math.hypot(a[0], a[1], a[2]), q = Math.hypot(l[0], l[1], l[2]), qm = Math.min(8, 60 / (V.L + 2)); if (!isFinite(p + q) || p + q < 1e-6) return;
+  if (p > 30) for (let k = 0; k < 3; k++) a[k] *= 30 / p; if (q > qm) for (let k = 0; k < 3; k++) l[k] *= qm / q;
+  V.on = true; D.L.push(V);
+}
+PHYS.on('both', 'forces', (s, h) => {
+  const D = s.phs && s.phs.sea; if (!D) return; const {nm, px, py, pz, fx, fy, fz} = s;
+  for (let j = 0; j < D.L.length; j++) {
+    const V = D.L[j], N = V.N, c = V.c, a = V.a, l = V.al; c[0] += V.v[0] * h; c[1] += V.v[1] * h; c[2] += V.v[2] * h;
+    const cx = c[0], cy = c[1], cz = c[2], ax = a[0], ay = a[1], az = a[2], lx = l[0], ly = l[1], lz = l[2];
+    for (let k = 0; k < N.length; k++) { const i = N[k], m = nm[i]; if (m > 1e8) continue; const X = px[i] - cx, Y = py[i] - cy, Z = pz[i] - cz; fx[i] += m * (ax + ly * Z - lz * Y); fy[i] += m * (ay + lz * X - lx * Z); fz[i] += m * (az + lx * Y - ly * X); }
+  }
+});
+function stem(s, V, k, dt) {
+  if (!V.soft.length) return; const u = Math.max(0, V.u); let f = 0, F = 0, tx = 0, tz = 0;
+  for (const b of V.soft) {
+    const B = s.blocks[b]; if (B.dead) continue; const i0 = B.n[0], i7 = B.n[7]; let w = 0;
+    for (let q = 0; q < 8; q++) { const i = B.n[q]; w += clamp(2 * (s.nsea[i] - s.py[i]) + .5 + (q & 2 ? .5 : -.5), 0, 1) / 8; }
+    const L = w * B._lift * (1 - (B.flood || 0)) * s.rhoW * s.g; f += w; F += L; tx -= ((s.pz[i0] + s.pz[i7]) / 2 - V.c[2]) * L; tz += ((s.px[i0] + s.px[i7]) / 2 - V.c[0]) * L;
+  }
+  V.a[1] += F / V.M; spin(V, V.F, (tx * V.F[0] + tz * V.F[2]) / V.Ix); spin(V, V.U, (tx * V.U[0] + tz * V.U[2]) / V.Iy); spin(V, V.S, (tx * V.S[0] + tz * V.S[2]) / V.Iz);
+  ahead(V, -Math.min(k * .158 * s.rhoW * f * u * u / V.M, u / dt * .1));
+}
+const spray = (s, V, f, r, n, up) => { for (let k = 0; k < n; k++) { const w = r * (Math.random() * 2 - 1), x = V.c[0] + V.fx * f - V.fz * w, z = V.c[2] + V.fz * f + V.fx * w, o = Math.random() - .5; s.puff(x, s.seaAt(x, z) + .1, z, 'splash', V.v[0] * .5 - V.fz * (w + o) * 2, up * (.5 + Math.random()), V.v[2] * .5 + V.fx * (w + o) * 2, .5, .9); } };
+const each = (s, dt, fn) => {
+  const D = ST(s); D.L.length = 0; D.fr++; if (!(s.water > -1e8) || !(s.g > 0) || !(dt > 0)) return;
+  for (const S of s.structs) { if (!S || !S.blocks.length || S.ghost || !(S.id === s.player || S.player || S.foe) || !s.awakeS[S.id]) continue; if (s.ph === 'arcade' && S.id !== s.player) continue; const V = look(s, S, dt); if (V && V.age > 1) { fn(s, S, V, dt); done(V, D); } }
+  if (D.fr % 120 === 0) for (const [k, V] of D.V) if (V.fr !== D.fr) D.V.delete(k);
+};
+
+// ======================= Ultra realistic =======================
+function real(s, S, V, dt) {
+  const g = s.g, M = V.M, u = V.u, au = Math.abs(u), up = V.U[1], sub = S.sub && S.sub.bal && S.sub.bal.length > 0, under = V.wet > .97, roll = Math.atan2(-V.S[1], up);
+  if (V.wet <= 0) { V.wv[0] = u; V.wv[1] = V.s; V.wv[2] = V.yr; V.cav = V.vent = 0; V.out = 1; return; }
+  const w = Math.min(1, V.wet * 6), L = Math.max(1, V.L), push = Math.abs(V.Tn) / M; stem(s, V, 1, dt);
+  // ---- wave-making and planing. Drag goes by the Froude number of the waterline; lift by that of the ship's displacement ----
+  const fr = au / Math.sqrt(g * L), fv = au / Math.sqrt(g * Math.cbrt(M / s.rhoW)), pl = fPlane.on && !V.foil && !under && up > .5 && u > 0 ? sm(1.6, 3.4, fv) : 0;
+  V.pl = pl; V.vh = .4 * Math.sqrt(g * L); let drag = 0;
+  if (fWave.on && !under) { drag = g * .06 * sm(.24, .56, fr) * (1 - .85 * pl); if (V.sail) drag *= .4; else if (push > .02) drag = Math.min(drag, push * .2); }
+  if (fPlane.on && !V.foil && !under && u > 0 && up > .5) {
+    const hump = sm(1.1, 2, fv) * (1 - .7 * sm(2.2, 3.6, fv)); V.a[1] += g * .5 * pl * w * sm(.3, .75, V.pw);   // (no higher than leaves her propellers in the water)
+    spin(V, V.S, clamp(M * g * L * L / (12 * Math.max(.4, V.T)) * .05 * hump / V.Iz * w, 0, .6));   // she sits back on her stern going over the hump
+  }
+  if (pl > 0) spin(V, V.F, -clamp(roll * 9 + V.p * 2, -3, 3) * pl);   // water rushing past a planing bottom holds it level
+  // a real hull flares and carries its deck edge high, so it stiffens as it heels; one made of cubes only gets easier to tip
+  if (!under && !sub && fRoll.on) {
+    const pit = Math.asin(clamp(V.F[1], -1, 1)), ar = Math.abs(roll), ap = Math.abs(pit), e = 1 - sm(20000, 60000, M);
+    if (ar > .35 && ar < 1.9) spin(V, V.F, -Math.sign(roll) * Math.min(5, (ar - .35) * 9) * e - V.p * 1.5);
+    if (ap > .3) spin(V, V.S, clamp(-Math.sign(pit) * (ap - .3) * 7 - V.q * 1.5, -3, 3) * e);
+  }
+  // ---- the bottom close under the keel ----
+  if (fShal.on && V.hd < V.T * 4 && V.hd > 0) {
+    const k = sm(4, 1.2, V.hd / Math.max(.2, V.T)), fh = Math.min(1, u * u / (g * Math.max(.5, V.hd))); V.a[1] -= g * .07 * k * fh * w;
+    drag += Math.min(g * .05 * k * fh + .02 * k * u * u, push > .02 ? push * .35 : 1);
+  }
+  if (drag) ahead(V, -Math.sign(u) * Math.min(drag * w, au / dt * .2));
+  // ---- the water she has to carry with her: kept as a lump of water tied to the hull, so no momentum is made or lost ----
+  if (fMass.on) {
+    const k = (1 - Math.exp(-8 * dt)) / dt, W = V.wv, j = (q, v, C) => { const J = C / (1 + C) * (v - W[q]) * k; W[q] += J * dt / C; return J; };
+    ahead(V, -j(0, u, .2) * w); side(V, -j(1, V.s, .7) * w); spin(V, V.U, -j(2, V.yr, .4) * w);
+  }
+  // ---- rolling: the water step damps a roll far more than a real hull would. Give some of that back, then add bilge drag ----
+  if (fRoll.on && !under && up > .3) {
+    const p = V.p; spin(V, V.F, Math.min(.5 * V.cr / V.Ix, 6) * p * clamp(1 - Math.abs(p) / .5, 0, 1) - .5 * Math.abs(p) * p);
+    spin(V, V.F, clamp(M * u * V.yr * .35 * V.T / V.Ix, -.5, .5) * w * (1 - sm(.1, .2, Math.abs(roll))));   // yr is + to the left: she leans right, outward
+  }
+  // ---- slamming ----
+  if (V.bd0 !== undefined && !under) {
+    const rate = (V.bow - V.bd0) / dt; if (V.bow < Math.min(.15, .25 * V.T)) V.out = .5; else V.out -= dt;
+    if (fSlam.on && V.out > 0 && V.bow > .02 && rate > 1.2 && V.slam <= 0) { V.slam = .14; V.sk = clamp(1.6 * (rate - 1) ** 1.5, 0, 7); V.out = 0; spray(s, V, V.bx, V.B * .5, Math.min(14, 3 + V.sk * 2 | 0), 2 + V.sk * .6); if (S.id === s.player) s.shake = Math.max(s.shake, Math.min(.3, V.sk * .04)); }
+  }
+  V.bd0 = V.bow;
+  if (V.slam > 0) { V.slam -= dt; const k = V.sk * .35; V.a[1] += k; ahead(V, -Math.sign(u) * Math.min(k * .4, au * 2)); spin(V, V.S, clamp(M * k * V.bx * .6 / V.Iz, 0, 1.2)); }
+  // ---- propellers ----
+  let cav = 0, ven = 0, n = 0, pw = 0;
+  for (const e of V.eng) {
+    const B = s.blocks[e.b], v = PITCH[e.type]; if (B.dead) continue; if (!fProp.on || !v) { e.sk = 1; continue; }
+    const mar = e.type === 'marine', l = mar ? e.level || 0 : B.nL || 0, al = Math.abs(l); let wt = B.nWet, dep = B.nDep;
+    if (mar) { let d = 0, f = 0; for (let q = 0; q < 8; q++) { const i = B.n[q], r = s.nsea[i] - s.py[i]; d += r / 8; f += clamp((r + .05) * 2, 0, 1) / 8; } dep = d; wt = f; }
+    if (wt === undefined) { e.sk = 1; continue; }
+    const c = sm(.62, 1.05, al * clamp(1 - u * Math.sign(l) / v, 0, 1.2)) * clamp(1 - (dep || 0) / 14, 0, 1), sucks = clamp((.5 - wt) / .4, 0, 1) * sm(.3, .8, al); pw += wt;
+    e.vn = (e.vn || 0) + (sucks - (e.vn || 0)) * Math.min(1, dt * (sucks > (e.vn || 0) ? 6 : .9)); e.sk = 1 - .16 * c - .35 * e.vn; cav += c; ven += e.vn; n++;
+    const T = mar ? 0 : e.nT || 0, far = T - (e.nF || 0), d = e.nd; s.basis(e.b); const o = e.b * 3, X = s.bc[o] - V.c[0], Z = s.bc[o + 2] - V.c[2];
+    if (far && d) { const k = -(1 - e.sk) * far; V.a[0] += d[0] * k / M; V.a[2] += d[2] * k / M; V.al[1] += (Z * d[0] - X * d[2]) * k / V.Iy; }
+    // going astern the blades push the stern to port, unless a pair turning opposite ways cancel out
+    const run = mar ? 0 : T * (d ? d[0] * V.fx + d[2] * V.fz : 0);
+    if (run < 0) { const f = X * V.fx + Z * V.fz, r = -X * V.fz + Z * V.fx, q = Math.abs(r) > .6 ? Math.sign(r) : 1, k = .035 * -run * q * clamp(1 - Math.max(0, u) / 6, 0, 1); side(V, -k / M); V.al[1] += f * k / V.Iy; }
+    if ((e.vn > .3 || c > .6 && dep < 1.5) && Math.random() < dt * 10) { const x = s.bc[o], z = s.bc[o + 2]; s.puff(x - V.fx, s.seaAt(x, z) + .05, z - V.fz, 'splash', -V.fx * 2 + Math.random() - .5, .8 + Math.random(), -V.fz * 2 + Math.random() - .5, .4, .8); }
+  }
+  if (n) V.pw += (pw / n - V.pw) * Math.min(1, dt * 6);
+  V.cav += ((n ? cav / n : 0) - V.cav) * Math.min(1, dt * 4); V.vent += ((n ? ven / n : 0) - V.vent) * Math.min(1, dt * 4);
+  // ---- current: the drag she would feel from water moving past, less the drag the water step already gave her ----
+  if (fCur.on && s.water === 0 && V.hd > 12 && s._seaA > 0) {
+    const c = .4 * sm(12, 25, V.hd), t = .9 + .5 * Math.sin((s.seaT || 0) * .008), cx = Math.cos(t) * c, cz = Math.sin(t) * c, cf = cx * V.fx + cz * V.fz, cs = -cx * V.fz + cz * V.fx, k = .214 * s.rhoW * V.T / M;
+    const f = -k * V.B * .3 * ((u - cf) * Math.abs(u - cf) - u * au), r = -k * L * ((V.s - cs) * Math.abs(V.s - cs) - V.s * Math.abs(V.s)); ahead(V, clamp(f, -.12, .12)); side(V, clamp(r, -.12, .12));
+  }
+  // ---- submarines ----
+  if (sub && fSub.on) { const z = s.water - V.c[1]; if (z > 2) V.a[1] += g * (.004 * (sm(18, 22, z) + sm(45, 50, z)) - .0005 * Math.min(200, z - 2)); V.z = z; }
+}
+PHYS.on('real', 'thrust', (s, e, B, T) => e.sk !== undefined && e.sk < 1 ? T * e.sk : T);
+PHYS.on('real', 'frame', (s, dt) => each(s, dt, real));
+
+// ======================= Arcade: the player's own vessel only =======================
+function arcade(s, S, V, dt) {
+  if (S.foe || S.sunk) return;
+  const g = s.g, M = V.M, I = s.input, u = V.u, au = Math.abs(u), up = V.U[1], L = Math.max(1, V.L), wet = V.wet > .01, under = V.wet > .97, w = Math.min(1, V.wet * 8), small = 1 - sm(8000, 30000, M), dead = s.empT > 0;
+  const helm = dead ? 0 : clamp((I.steer || 0) + (I.yaw || 0), -1, 1), vh = 1.25 * Math.sqrt(L), b = PHYS.boost(s), roll = Math.atan2(-V.S[1], up), pit = Math.asin(clamp(V.F[1], -1, 1));
+  if (wet) { if (V.air > .5) PHYS.addBoost(s, Math.min(.25, V.air * .1)); V.air = 0; } else V.air += dt;
+  if (b > 0 && (wet || V.air < 1)) ahead(V, b * (2 + 3 * small) * (wet ? 1 : .4));
+  stem(s, V, .5, dt);
+  V.hs += clamp(helm - V.hs, -dt * 3, dt * 3);
+  if (wet && aGo.on) {
+    const T = V.Tn / M, d = Math.sign(T), v = u * d;
+    if (T) ahead(V, d * (Math.abs(T) * (.35 + .9 * Math.exp(-((Math.max(0, v) / vh) ** 2))) + .5 * V.thr * clamp(1 - v / vh, 0, 1)) * w);
+    else if (V.sail && u > .2 && !I.brake) ahead(V, .1);
+    if (I.brake) ahead(V, -clamp(u * 1.2, -2.5, 2.5) * w);
+    const wm = Math.min(1, 9 / L, 9 / Math.max(4, au)) * clamp((au + .8) / 3, .25, 1);
+    const am = Math.min(2.5, 12 / Math.max(5, au));   // easy on the bow at speed
+    if (Math.abs(helm) > .03) spin(V, V.U, clamp(-(V.hs * wm + V.yr) * 4, -am, am) * w);
+    side(V, -clamp(V.s * 1.3, -6, 6) * w);
+  }
+  if (aSkip.on && !V.foil && !under && up > .4) {
+    const fv = u / Math.sqrt(g * Math.cbrt(M / s.rhoW)), pl = sm(.9, 2.2, fv) * small; V.pl = pl;
+    if (wet) V.a[1] += g * .6 * pl * w * (1 - sm(.5, 2.5, V.v[1])); else if (V.air < 3) V.a[1] += g * .15;
+    if (!wet || V.air) { const gap = V.lo - s.seaAt(V.c[0], V.c[2]); if (V.v[1] < -1.5 && gap < 3) V.a[1] += clamp((-1.5 - V.v[1]) * 6, 0, 22); }
+  }
+  if (aUp.on) {
+    if (up > .2) {
+      const lean = clamp(-u * V.yr * .012, -.07, .07) * small;   // a touch into the turn
+      if (!V.sail || Math.abs(roll) > .2) spin(V, V.F, clamp((lean - roll) * 10 - V.p * 5, -8, 8));
+      if (!wet && !under) spin(V, V.S, clamp((.09 - pit) * 7 - V.q * 3.5, -3, 3)); else if (!under && Math.abs(pit) > .15) spin(V, V.S, clamp((Math.sign(pit) * .15 - pit) * 7 - V.q * 1.5, -3, 3));
+      V.tip = 0;
+    } else if (wet && (V.tip += dt) > .6) { const t = roll < 0 ? 1 : -1; spin(V, V.F, clamp((t * 1.3 - V.p) * 5, -4, 4)); spin(V, V.S, clamp(-pit * 2 - V.q * 2, -2, 2)); if (!S.sub) V.a[1] += g * .25; }
+  }
+  // the depth keeper a trim computer gives: S.sub.has is made afresh several times a second, so answer for it as it's set
+  const C = S.sub; if (C && C.has && !C._ph) { let h = C.has; C._ph = true; const own = h.trim; Object.defineProperty(C, 'has', {configurable: true, enumerable: true, get: () => h, set: v => { if (aSub.on && s.ph === 'arcade' && !S.foe) v.trim = true; h = v; }}); if (!own && aSub.on) h.trim = true; }
+}
+PHYS.on('arcade', 'frame', (s, dt) => each(s, dt, arcade));
+
+// ======================= readouts =======================
+const mine = s => { const D = s.phs && s.phs.sea, V = D && D.V.get(s.player); return V && V.ship && V.fr === D.fr && V.wet > .02 ? V : null; };
+PHYS.hud('real', 'seaheel', s => { const V = mine(s); if (!V || !fRoll.on || V.wet > .97) return null; const d = Math.atan2(-V.S[1], V.U[1]) * 57.3, a = Math.abs(d); return {label: 'Heel', value: a < .5 ? '0°' : Math.round(a) + '° ' + (d > 0 ? 'stbd' : 'port'), bar: a / 45, warn: a > 25}; });
+PHYS.hud('real', 'seaspeed', s => { const V = mine(s); if (!V || !fWave.on || V.wet > .97 || !V.vh) return null; const k = Math.abs(V.u) / V.vh; return {label: V.pl > .5 ? 'Planing' : 'Hull speed', value: Math.round(k * 100) + '%', bar: k, warn: false}; });
+PHYS.hud('real', 'seacav', s => { const V = mine(s); if (!V || !fProp.on || !V.eng.length) return null; const k = Math.max(V.cav, V.vent); return k > .08 ? {label: V.vent > V.cav ? 'Prop sucking air' : 'Cavitation', value: Math.round(k * 100) + '%', bar: k, warn: k > .6} : null; });
+})(); } catch (e) { console.error('upgrade 73-sea.js:', e); }
+// ---- game/up/74-crash.js ----
+try { (function () {
+// Upgrades: physics modes, part 4: strength, fatigue, heat, blasts and the crew (Ultra realistic); tough bodies that mend, big
+// knock-back, big explosions and slow-motion crashes (Arcade). See game/up/PHYSICS.md.
+//
+// Strength is changed by scaling lbf (break) and lyf (yield) of single beams and welds. M[l] is the factor already in a beam, so
+// a new factor is applied as new / old and whatever else set the beam's strength (block settings, wing joints) is kept.
+const app = window.__ww.app, BROKEN = 1, WELD = 2, RIGID = 4, ALIVE = 1, STATIC = 2;
+const fMat = PHYS.feature('real', 'materials', 'Materials', 'Steel and aluminium bend and soak up a crash, glass and stone shatter, carbon snaps; steel is stronger in a fast hit');
+const fFat = PHYS.feature('real', 'fatigue', 'Metal fatigue', 'Working a part close to its limit again and again cracks it');
+const fHeat = PHYS.feature('real', 'heat', 'Heat', 'Fire, exhaust, scraping and very fast flight heat parts; hot metal is weak');
+const fBlast = PHYS.feature('real', 'blast', 'Real blasts', 'Blasts reflect off the ground, parts in front shield those behind, and fragments fly');
+const fCrew = PHYS.feature('real', 'crew', 'Crew injuries', 'How hard the crash was on the people inside (only a readout)');
+const fTough = PHYS.feature('arcade', 'tough', 'Tough vehicle', 'Your vehicle dents and bounces before it breaks');
+const fMend = PHYS.feature('arcade', 'mend', 'Self-repair', 'Dents pop out after a few seconds without a hit (lost blocks stay lost)');
+const fKnock = PHYS.feature('arcade', 'knock', 'Big knock-back', 'Vehicles are thrown apart when they hit each other');
+const fBoom = PHYS.feature('arcade', 'boom', 'Big explosions', 'Bigger blasts that throw things further, with no extra damage');
+const fSlow = PHYS.feature('arcade', 'slow', 'Slow-motion crashes', 'A moment of slow motion on a huge crash, when you play alone');
+
+const clamp = (x, a, b) => x < a ? a : x > b ? b : x, inv = (s, n) => s.inv && s.invN(n);
+// pe: how far it stretches before it fails, bf: break load, yf: yield (all times Standard); wf: welds; fat: how fast it tires; rate: how much
+// stronger in a fast hit; crack: a block with this many broken beams falls apart (0: as usual); c: heat capacity J/kgK, k: conduction
+const STEEL = {wf: 1.2, pe: 1.5, bf: 1.08, yf: 1, fat: 1, rate: .35, crack: 0, c: 500, k: .1, hot: [400, 1, 500, .78, 600, .47, 700, .23, 800, .11]};
+const ALU = {wf: 1.2, pe: 1.4, bf: 1.05, yf: 1, fat: 1.6, rate: .08, crack: 0, c: 900, k: .3, hot: [180, 1, 250, .75, 350, .35, 500, .1]};
+const stone = (o) => Object.assign({wf: .9, pe: .6, bf: 1, yf: 1.08, fat: 4, rate: .1, crack: 4, c: 850, k: .02, hot: [400, 1, 800, .4]}, o);
+const poly = (o) => Object.assign({wf: 1, pe: 1, bf: 1, yf: 1, fat: .8, rate: .1, crack: 0, c: 1500, k: .01, hot: [90, 1, 200, .15]}, o);
+const MT = {
+  steel: STEEL, hull: STEEL, hhull: STEEL, armor: STEEL, alu: ALU,
+  titan: Object.assign({}, STEEL, {pe: 1.3, rate: .15, c: 520, k: .05, hot: [350, 1, 600, .5, 900, .12]}), lead: Object.assign({}, ALU, {c: 130, fat: 1, hot: [150, 1, 320, .1]}),
+  glass: stone({crack: 3, hot: [450, 1, 650, .4]}), ceramic: stone({crack: 3, hot: [1200, 1, 1700, .5]}), bglass: stone({crack: 5, hot: [450, 1, 650, .4]}), concrete: stone({}), brick: stone({}), ice: stone({crack: 3, c: 2000, hot: [30, 1, 80, .2]}),
+  carbon: poly({pe: .4, bf: 1.1, yf: 1.1, fat: 2, crack: 6, c: 800, k: .03, hot: [180, 1, 350, .4, 700, .25]}),
+  wood: poly({fat: 1.5, crack: 7, hot: [180, 1, 400, .35]}), plastic: poly({}), rubber: poly({fat: .2, hot: [120, 1, 300, .3]}), foam: poly({}), kevlar: poly({hot: [200, 1, 480, .2]}), tnt: poly({hot: [500, 1, 900, .5]}), anchor: stone({fat: 0, crack: 0}),
+};
+MT.phull = MT.titan; MT.teak = MT.wood; MT.stealth = MT.kevlar;
+const ENG = Object.assign({}, STEEL, {hot: [1100, 1, 1500, .4]}), matOf = B => B.eng ? ENG : MT[B.mat] || ALU;
+function hotK(L, T) {   // strength left at T degrees
+  if (T <= L[0]) return 1; const n = L.length;
+  for (let i = 2; i < n; i += 2) if (T < L[i]) return L[i - 1] + (L[i + 1] - L[i - 1]) * (T - L[i - 2]) / (L[i] - L[i - 2]);
+  return L[n - 1];
+}
+const FL = {wood: 1, teak: 1, plastic: 1, foam: 1, rubber: 1, tnt: 1, carbon: 1};   // catches fire when hot
+
+// ---------- one world's numbers ----------
+const grow = (a, n, v) => { const b = new Float32Array(n); if (v) b.fill(v); if (a) b.set(a); return b; };
+function st(s) {
+  const P = PHYS.st(s), C = P.crash || (P.crash = {nL: 0, nB: 0, capL: 0, capB: 0, tick: 0, at: 0, worst: 0, w1: 0, hotB: -1, hotT: 0, anyHot: false, crew: {v: null, a: [0, 0, 0], g: 0, peak: 0, lvl: 0, t: -9}, hitT: -9, dmg: 0, dents: -1, pend: [], kt: new Map(), kb: new Map()});
+  if (C.capL < s.capL) { C.capL = s.capL; C.F = grow(C.F, s.capL); C.R = grow(C.R, s.capL); C.M = grow(C.M, s.capL, 1); C.E = grow(C.E, s.capL, 1); }
+  if (C.capB < s.capB) { C.capB = s.capB; C.U = grow(C.U, s.capB); C.H = grow(C.H, s.capB, 1); C.Q = grow(C.Q, s.capB); C.K = grow(C.K, s.capB, 1); }
+  return C;
+}
+function setM(s, C, l, m) { const o = C.M[l]; if (Math.abs(m - o) < .003) return; const k = m / o; s.lbf[l] *= k; s.lyf[l] *= k; C.M[l] = m; }
+// a beam has its block's strength; a weld is as strong as the weaker (hotter) of the two it joins
+function relink(s, C, b) {
+  const B = s.blocks[b], K = C.K, F = C.F, lf = s.lf, la = s.la, lb = s.lb, nb = s.nb, k = K[b];
+  for (const l of B.links) if (!(lf[l] & BROKEN)) setM(s, C, l, k * (1 - .45 * F[l]));
+  for (const l of B.welds) if (!(lf[l] & BROKEN)) { const p = nb[la[l]], q = nb[lb[l]], o = p === b ? q : p; setM(s, C, l, Math.min(k, o >= 0 ? K[o] : k) * (1 - .45 * F[l])); }
+  const G = B.wg; if (G && G.ok) { const i = G.blocks.indexOf(b), W = G.phK || (G.phK = new Float32Array(G.blocks.length).fill(1)); if (i >= 0 && Math.abs(W[i] - k) > .003) { G.S[i] *= k / W[i]; W[i] = k; } }
+}
+const vehicle = (s, sid) => { const S = s.structs[sid]; if (!S || !S.blocks.length) return false; if (sid === s.player || S.foe || S.peer) return true; if (S.phV === undefined) S.phV = S.blocks.some(b => { const t = s.blocks[b].bt; return t.eng || t.wheel || t.ice || t.seat || s.blocks[b].ghost; }) || s.wheels.some(w => w.sid === sid); return S.phV; };
+function bodyV(s, sid) {   // mass, velocity and centre of a structure
+  let M = 0, x = 0, y = 0, z = 0, cx = 0, cy = 0, cz = 0, fix = false;
+  for (const b of s.structs[sid].blocks) { const B = s.blocks[b]; if (B.dead) continue; for (let q = 0; q < 8; q++) { const i = B.n[q], m = s.nm[i]; if (s.nf[i] & STATIC) { fix = true; continue; } M += m; x += s.vx[i] * m; y += s.vy[i] * m; z += s.vz[i] * m; cx += s.px[i] * m; cy += s.py[i] * m; cz += s.pz[i] * m; } }
+  return M > 0 ? {M, fix, v: [x / M, y / M, z / M], c: [cx / M, cy / M, cz / M]} : null;
+}
+function shove(s, sid, x, y, z) {   // the whole structure at once, so it bends nothing
+  const ns = s.ns, nf = s.nf; if (!isFinite(x + y + z)) return; s.wake(sid);
+  for (let i = 0, n = s.nN; i < n; i++) if (ns[i] === sid && (nf[i] & ALIVE) && !(nf[i] & STATIC)) { s.vx[i] += x; s.vy[i] += y; s.vz[i] += z; }
+}
+
+// ======================= Ultra realistic =======================
+// how each block's material fails, set once for every block as it appears (ships and props too)
+function materials(s, C) {
+  const on = fMat.on; if (C.matOn !== on) { C.nB = 0; C.matOn = on; }
+  if (!C.base) C.base = [];
+  for (; C.nB < s.blocks.length; C.nB++) {
+    const b = C.nB, B = s.blocks[b]; if (B.ghost || B.dead) continue; const m = matOf(B), o = C.base[b] || (C.base[b] = {lim: B.limit, pe: 1, bf: 1, yf: 1}), pe = on ? m.pe : 1, bf = on ? m.bf : 1, yf = on ? m.yf : 1;
+    if (pe !== o.pe || bf !== o.bf || yf !== o.yf) { for (const l of B.links) { s.lpe[l] *= pe / o.pe; if (s.lbf[l] < 1e11) { s.lbf[l] *= bf / o.bf; s.lyf[l] = Math.min(s.lyf[l] * yf / o.yf, Math.max(s.lyf[l], s.lbf[l])); } } o.pe = pe; o.bf = bf; o.yf = yf; }
+    // welds: only once both blocks are here
+    for (const l of B.welds) { const p = s.nb[s.la[l]], q = s.nb[s.lb[l]], i = p === b ? q : p; if (i < 0 || i > b || s.lbf[l] > 1e11) continue; const w = on ? Math.min(m.wf, matOf(s.blocks[i]).wf) : 1; s.lbf[l] *= w / C.E[l]; C.E[l] = w; }
+    B.limit = on && m.crack && B.bt.cat !== 5 ? Math.min(o.lim, m.crack) : o.lim;
+  }
+}
+// strain rate: how fast a block is being squashed (its four long diagonals), 1/s. Steel gets up to a third stronger.
+function rates(s, C) {
+  const vx = s.vx, vy = s.vy, vz = s.vz, px = s.px, py = s.py, pz = s.pz, Q = C.Q, K = C.K, H = C.H, on = fMat.on;
+  for (const b of s.actB) {
+    const B = s.blocks[b]; if (B.dead || B.ghost) continue; const n = B.n; let r = 0;
+    if (on) for (let q = 0; q < 4; q++) { const i = n[q], j = n[7 - q], dx = px[j] - px[i], dy = py[j] - py[i], dz = pz[j] - pz[i], v = Math.abs((vx[j] - vx[i]) * dx + (vy[j] - vy[i]) * dy + (vz[j] - vz[i]) * dz) / (dx * dx + dy * dy + dz * dz + .1); if (v > r) r = v; }
+    const q = r > 1 && r < 1e4 ? Math.min(1, Math.log10(r) / 1.5) : 0; Q[b] = q > Q[b] ? q : Q[b] * .7; if (Q[b] < .02) Q[b] = 0;
+    const k = H[b] * (1 + (Q[b] ? matOf(B).rate * Q[b] : 0)); if (Math.abs(k - K[b]) > .01 || (K[b] !== k && !Q[b])) { K[b] = k; relink(s, C, b); }
+  }
+}
+// fatigue: damage builds with every swing of load above 65% of what the part can take, much faster near the limit. A steady load
+// does nothing, and one that never gets there never fails. Large builds are gone through over several frames.
+const F0 = .65;
+function fatigue(s, C) {
+  const L = s.actL, N = s.nActL, lf = s.lf, ls = s.ls, F = C.F, R = C.R, str = s.str * s.strK, blocks = s.blocks, nb = s.nb, la = s.la, per = Math.max(1200, Math.ceil(N / 8));
+  let i = C.at; if (i >= N) i = 0; const end = Math.min(N, i + per);
+  for (; i < end; i++) {
+    const l = L[i], f = lf[l]; if (f & BROKEN) continue;
+    let T = ls[l], cap; if (T < 0) T = -T * (f & WELD ? 1 : 1 / s.lcf[l]);
+    cap = (f & (WELD | RIGID) ? s.lbf[l] : s.lyf[l]) * str; const r = T > cap ? 1 : T / cap, d = r - R[l]; R[l] = r;
+    if (F[l] > C.w1 && s.ns[la[l]] === s.player) C.w1 = F[l];
+    if (r < F0 || (d < .02 && d > -.02)) continue;
+    const b = nb[la[l]], o = nb[s.lb[l]]; if (b < 0 || o < 0 || inv(s, la[l])) continue; const B = blocks[b]; if (B.unbreakable || B.ghost) continue;
+    const x = (r - F0) / (1 - F0), D = F[l] + .12 * Math.min(Math.abs(d), 1 - F0) * x * x * Math.max(matOf(B).fat, matOf(blocks[o]).fat);
+    if (D >= 1) { F[l] = 0; s.breakLink(l); C.cracks = (C.cracks || 0) + 1; continue; }
+    F[l] = D; if (D > .04) setM(s, C, l, Math.min(C.K[b], C.K[o]) * (1 - .45 * D));
+  }
+  C.at = end >= N ? 0 : end; if (!C.at) { C.worst = C.w1; C.w1 = 0; }
+}
+
+// ---------- heat, 15 times a second. U[b] is degrees above a 20 degree day ----------
+const V3 = [0, 0, 0], AXN = [0, 0, 1, 1, 2, 2];
+function plumes(s, C, dt) {
+  const bc = s.bc, U = C.U, P = s.player; let done = false;
+  for (const e of s.engines) {
+    if (e.ghost || !(e.level > .1) || !(e.thrust > 400) || (e.type !== 'rocket' && e.type !== 'jet' && e.type !== 'tjet')) continue;
+    const E = s.blocks[e.b]; if (E.dead || !s.awakeS[E.sid]) continue;
+    if (!done) { done = true; for (const b of s.actB) if (!s.blocks[b].dead) s.basis(b); }
+    const D = window.__ww.phDirs[e.rot % 6]; s.localDir(e.b, D[0], D[1], D[2], V3); const dx = V3[0], dy = V3[1], dz = V3[2], o = e.b * 3, x0 = bc[o], y0 = bc[o + 1], z0 = bc[o + 2];
+    const rk = e.type === 'rocket', len = Math.min(rk ? 12 : 8, (rk ? 2.5 : 2) + Math.sqrt(e.thrust / 12000) * (rk ? 3.5 : 2.5)), Tg = rk ? 2100 : 800; let near = 1e9;
+    for (let pass = 0; pass < 2; pass++) for (const b of s.actB) {   // what it meets first shelters what is behind
+      const B = s.blocks[b], k = b * 3, ax = bc[k] - x0, ay = bc[k + 1] - y0, az = bc[k + 2] - z0, x = -(ax * dx + ay * dy + az * dz); if (!(x > .6 && x < len) || B.dead || B.ghost) continue;
+      const R = .6 + .15 * x, r2 = ax * ax + ay * ay + az * az - x * x; if (r2 > R * R) continue;
+      if (!pass) { if (r2 < .5 && x < near) near = x; continue; }
+      if (x > near + .6 || (B.sid === P && s.shieldT > 0) || inv(s, B.n[0])) continue;
+      const f = (1 - x / len * .8) * (1 - Math.sqrt(Math.max(0, r2)) / (R + .6)); if (Tg * f > U[b]) U[b] += (Tg * f - U[b]) * (1 - Math.exp(-dt * f / (3.5 * cap(s, b, B))));
+    }
+  }
+}
+const cap = (s, b, B) => clamp(B.eng || B.tank ? 1.5 : s.nm[B.n[0]] * 8 * matOf(B).c / 4e4, .15, 6);
+function heat(s, C, dt) {
+  const U = C.U, H = C.H, blocks = s.blocks, px = s.px, py = s.py, pz = s.pz, P = s.player; let hot = -1, hT = 0, any = false;
+  if (s.engines.length) plumes(s, C, dt);
+  const M = s.mass || 1, sp = s.vel ? Math.hypot(s.vel[0], s.vel[1], s.vel[2]) : 0;
+  if (!C.low) C.low = []; C.low.length = 0;
+  for (const b of s.actB) {
+    const B = blocks[b]; if (B.dead || B.ghost) continue; let u = U[b]; const n = B.n, i = n[0], cp = cap(s, b, B), y = py[i];
+    const vx = s.vx[i], vy = s.vy[i], vz = s.vz[i], V = Math.sqrt(vx * vx + vy * vy + vz * vz), safe = B.sid === P && s.shieldT > 0;
+    if (B.burn > 0 && !safe) u += (830 - u) * (1 - Math.exp(-dt / (28 * cp)));
+    const rho = s.rho > 0 ? s.rho * Math.exp(-Math.max(0, y) / 8500) : 0;
+    if (V > 180 && rho > 0 && B.exp && !safe && !inv(s, i)) {   // the air stopped by a leading face
+      const T = V * V * .00045 - Math.min(70, y * .0065); let lead = 0; s.basis(b);
+      for (let f = 0; f < 6; f++) if (B.exp & 1 << f) { const a = b * 9 + AXN[f] * 3, c = (f & 1 ? -1 : 1) * (s.bax[a] * vx + s.bax[a + 1] * vy + s.bax[a + 2] * vz) / V; if (c > lead) lead = c; }
+      if (T > u) u += (T - u) * (1 - Math.exp(-dt * rho * V * (.2 + .8 * lead) / (22000 * cp)));
+    }
+    if (V > 7 && V < 400 && s.ground && s.g > 0 && B.sid === P && !B.wheelLinks) {   // scraping along
+      let lo = i; for (let q = 1; q < 8; q++) if (py[n[q]] < py[lo]) lo = n[q];
+      if (py[lo] - s.hFast(px[lo], pz[lo]) < .06 && !(py[lo] < s.water)) C.low.push(b);
+    }
+    if (u > .5) {
+      const k = u + 293; u -= dt * (1.36e-11 * (k * k * k * k - 7.37e9) + u * (V > 180 ? 0 : .012 * (1 + Math.min(V, 60) / 20)) * rho / 1.225) / cp;
+      if (y + .5 < s.water) { if (u > 150 && Math.random() < .3) s.puff(px[i], py[i] + .5, pz[i], 'gas', 0, 2, 0, .6, .7); u *= Math.exp(-dt / 1.2); }
+      if (u < 0) u = 0; if (u > 40) any = true;
+    }
+    U[b] = u;
+  }
+  const L = C.low; if (L.length && sp > 7) { let W = 0; for (const w of s.wheels) if (w.sid === P && s.nf[w.hubA] & ALIVE) W++;   // wheels carry most of the weight
+    const add = Math.min(60, .4 * M * 9.81 * sp * 12 / (L.length + 6 * W) / 1e4) * dt; for (const b of L) if (!inv(s, blocks[b].n[0])) { const B = blocks[b]; U[b] += add / cap(s, b, B); any = true; if (sp > 12 && MT[B.mat] && MT[B.mat].c === 500 && Math.random() < .25) s.spark(px[B.n[0]], py[B.n[0]], pz[B.n[0]], 2); } }
+  if (any || C.anyHot) for (const b of s.actB) {
+    const B = blocks[b]; if (B.dead || B.ghost) continue; const u = U[b];
+    if (u > 40) {   // into the neighbours, through the welds (four to a face)
+      const mk = matOf(B).k, ca = cap(s, b, B);
+      for (const l of B.welds) { if (s.lf[l] & BROKEN) continue; const p = s.nb[s.la[l]], o = p === b ? s.nb[s.lb[l]] : p; if (o < 0 || !(U[o] < U[b])) continue; const O = blocks[o]; if (O.dead || O.ghost) continue; const d = (U[b] - U[o]) * Math.min(.08, Math.min(mk, matOf(O).k) * dt * .25); U[b] -= d; U[o] += d * ca / cap(s, o, O); }
+      if (B.sid === P && u > hT) { hT = u; hot = b; }
+      if (u > 500 && Math.random() < Math.min(.5, (u - 500) / 900)) { const i = B.n[Math.random() * 8 | 0]; s.puff(px[i], py[i], pz[i], 'flame', s.vx[i], s.vy[i], s.vz[i], .25 + u / 3000, .2); }
+      if (u > 320 && FL[B.mat] && !(B.burn > 0) && !inv(s, B.n[0]) && Math.random() < dt) s.ignite(b, 2);
+      if (u > 280 && B.boom && !B.fuse && !B.bt.nuke && !inv(s, B.n[0])) B.fuse = .5;
+    }
+    H[b] = u > 10 ? hotK(matOf(B).hot, u + 20) : 1;   // rates() puts it into the beams
+  }
+  C.anyHot = any; C.hotB = hot; C.hotT = hT;
+}
+// ---------- blasts ----------
+const near = (s, x, y, z, R) => { const L = []; for (let b = 0; b < s.blocks.length; b++) { const B = s.blocks[b]; if (B.dead || B.ghost || B.invisible) continue; const i = B.n[0], j = B.n[7], X = (s.px[i] + s.px[j]) / 2 - x, Y = (s.py[i] + s.py[j]) / 2 - y, Z = (s.pz[i] + s.pz[j]) / 2 - z, d = Math.sqrt(X * X + Y * Y + Z * Z); if (d < R) L.push({b, X, Y, Z, d}); } return L.sort((p, q) => p.d - q.d); };
+function realBlast(s, boom, x, y, z, R, S, src) {
+  const C = st(s); let L = near(s, x, y, z, Math.min(R, 14) * 1.05); if (L.length > 160) L = L.slice(0, 160);
+  const n = L.length, sv = [], sl = [], open = [];
+  for (let i = 0; i < n; i++) {   // how many blocks stand between it and the blast
+    const A = L[i]; let k = 0; if (A.d > 1.2) for (let j = 0; j < i && k < 3; j++) { const O = L[j]; if (O.d < .5 || O.d > A.d - .7) continue; const t = (O.X * A.X + O.Y * A.Y + O.Z * A.Z) / (A.d * A.d); if (t <= 0 || t >= 1) continue; const p = O.X - A.X * t, q = O.Y - A.Y * t, r = O.Z - A.Z * t; if (p * p + q * q + r * r < .3) k++; }
+    A.f = k ? k === 1 ? .7 : k === 2 ? .5 : .38 : 1; if (!k) { open.push(A); continue; }
+    const B = s.blocks[A.b]; for (const i of B.n) sv.push(i, s.vx[i], s.vy[i], s.vz[i], A.f);
+    for (const l of B.links) if (!(s.lf[l] & BROKEN) && s.lbf[l] < 1e11 && Math.random() > A.f) { sl.push(l, s.lbf[l]); s.lbf[l] = 2e11; }
+  }
+  try { boom.call(s, x, y, z, R, S, src); } finally { for (let i = sl.length - 2; i >= 0; i -= 2) s.lbf[sl[i]] = sl[i + 1]; }
+  for (let i = 0; i < sv.length; i += 5) { const n = sv[i], f = sv[i + 4]; s.vx[n] = sv[i + 1] + (s.vx[n] - sv[i + 1]) * f; s.vy[n] = sv[i + 2] + (s.vy[n] - sv[i + 2]) * f; s.vz[n] = sv[i + 3] + (s.vz[n] - sv[i + 3]) * f; }
+  if (fHeat.on) for (const A of open) { const f = 1 - A.d / R; if (f > .3 && !inv(s, s.blocks[A.b].n[0]) && !(s.blocks[A.b].sid === s.player && s.shieldT > 0)) C.U[A.b] += 160 * f * f / cap(s, A.b, s.blocks[A.b]); }
+  // fragments: a few reach past the blast and hit whatever is in the open there
+  if (S > 15 && R > 3 && s.time - (C.fragT || -9) > .1) {
+    C.fragT = s.time; const F = near(s, x, y, z, Math.min(30, R * 2.2)).filter(A => A.d > R * .7); let k = Math.min(4, F.length);
+    while (k-- > 0) { const A = F[Math.random() * F.length | 0], B = s.blocks[A.b]; if (inv(s, B.n[0]) || (B.sid === s.player && s.shieldT > 0) || Math.random() > R / A.d) continue; s.hurt(A.b, .8, src); s.spark(x + A.X, y + A.Y, z + A.Z, 4); }
+  }
+}
+PHYS.on('real', 'blast', (s, q) => {   // near the ground the reflected wave joins the first one
+  if (!fBlast.on || !s.ground || !(q.R > 0)) return; const up = q.y - Math.max(s.hFast(q.x, q.z), s.water > -1e8 ? s.water : -1e9);
+  q.S *= up < 0 ? 1 : 1.18 - .24 * clamp(up / (q.R * .8), 0, 1);
+});
+// ---------- the crew: the push on the cockpit, averaged over a twentieth of a second as crash tests do ----------
+const HURT = ['Unhurt', 'Minor injuries', 'Serious injuries', 'Fatal injuries'];
+function crew(s, C, dt) {
+  const W = C.crew; if (W.p0 !== s.player) { W.p0 = s.player; W.b = -1; W.v = null; }
+  if (!(W.b >= 0) && s.ref >= 0) { W.b = s.ref; W.v = null; } const b = W.b;   // the same seat all along, even if it comes off
+  if (!(b >= 0) || !s.blocks[b] || !(dt > 0)) return; if (s.blocks[b].dead) { if (W.lvl < 3 && !inv(s, s.blocks[b].n[0])) { W.lvl = 3; W.t = s.time; } return; }
+  const n = s.blocks[b].n; let x = 0, y = 0, z = 0, a = 0, c = 0, e = 0; for (let q = 0; q < 8; q++) { const i = n[q]; x += s.vx[i] / 8; y += s.vy[i] / 8; z += s.vz[i] / 8; a += s.px[i] / 8; c += s.py[i] / 8; e += s.pz[i] / 8; }
+  if (W.v) {
+    const p = W.p, jump = Math.hypot(a - p[0] - x * dt, c - p[1] - y * dt, e - p[2] - z * dt);
+    if (jump < 1.2 + Math.hypot(W.v[0], W.v[1], W.v[2]) * .02) {   // not when the vehicle was picked up and put down
+      const k = Math.min(1, dt / .05); W.a[0] += ((x - W.v[0]) / dt - W.a[0]) * k; W.a[1] += ((y - W.v[1]) / dt + s.g - W.a[1]) * k; W.a[2] += ((z - W.v[2]) / dt - W.a[2]) * k;
+      W.g = Math.hypot(W.a[0], W.a[1], W.a[2]) / 9.81;
+      const f = Math.exp(-dt / .15), D = W.d || (W.d = [0, 0, 0]); D[0] = D[0] * f + x - W.v[0]; D[1] = D[1] * f + y - W.v[1] + s.g * dt; D[2] = D[2] * f + z - W.v[2]; const dv = Math.hypot(D[0], D[1], D[2]);   // and how much speed was lost at once if (!(W.g < 1e5)) { W.a = [0, 0, 0]; W.g = 0; }
+      if (s.time > .3 && !inv(s, n[0]) && !(s.shieldT > 0)) { if (W.g > W.peak) W.peak = W.g; const l1 = W.g > 60 ? 3 : W.g > 30 ? 2 : W.g > 14 ? 1 : 0, l2 = W.g < 12 ? 0 : dv > 21 ? 3 : dv > 12 ? 2 : dv > 7 ? 1 : 0; const l = Math.max(l1, l2); if (l > W.lvl) { W.lvl = l; W.t = s.time; } }
+    } else W.a = [0, 0, 0];
+  }
+  W.v = [x, y, z]; W.p = [a, c, e];
+}
+function own(s, fn) { const boom = s.explode; s.explode = function (x, y, z, R, S, src) { return fn(this, boom, x, y, z, R, S, src); }; }   // this world only
+if (!window.__ww.phDirs) window.__ww.phDirs = [[1, 0, 0], [0, 1, 0], [-1, 0, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+PHYS.on('real', 'world', s => { const C = st(s); materials(s, C); own(s, (s, boom, x, y, z, R, S, src) => fBlast.on && R > 1 ? realBlast(s, boom, x, y, z, R, S, src) : boom.call(s, x, y, z, R, S, src)); });
+PHYS.on('real', 'after', (s, dt) => {
+  const C = st(s); C.tick++; if (C.nB !== s.blocks.length || C.matOn !== fMat.on) materials(s, C);
+  if (fHeat.on) { C.ht = (C.ht || 0) + dt; if (C.tick % 4 === 0) { heat(s, C, Math.min(.2, C.ht)); C.ht = 0; } } else if (C.anyHot) { C.U.fill(0); C.H.fill(1); C.anyHot = false; C.hotT = 0; }
+  rates(s, C); if (fFat.on) fatigue(s, C); else C.worst = 0; if (fCrew.on) crew(s, C, dt);
+});
+PHYS.hud('real', 'heat', s => { const C = s.phs && s.phs.crash; if (!C || !fHeat.on || !(C.hotT > 60) || !s.blocks[C.hotB]) return null; const w = hotK(matOf(s.blocks[C.hotB]).hot, C.hotT + 20); return {label: 'Hottest: ' + s.blocks[C.hotB].bt.n, value: Math.round(C.hotT + 20) + ' °C', bar: 1 - w, warn: w < .8}; });
+PHYS.hud('real', 'fatigue', s => { const C = s.phs && s.phs.crash; return C && fFat.on && C.worst > .05 ? {label: 'Metal fatigue', value: Math.round(C.worst * 100) + '%', bar: C.worst, warn: C.worst > .6} : null; });
+PHYS.hud('real', 'crew', s => { const C = s.phs && s.phs.crash, W = C && C.crew; return W && fCrew.on && (W.lvl || W.peak > 8) ? {label: 'Crew: ' + HURT[W.lvl], value: s.blocks[W.b] && s.blocks[W.b].dead ? 'seat crushed' : Math.round(W.peak) + ' g', warn: W.lvl > 1} : null; });
+
+// ======================= Arcade =======================
+const TOUGH = 2.2, STRETCH = 3;
+function tough(s, C) {   // your vehicle only, and only while you are the one driving it; a piece that comes off is ordinary again
+  const S = s.structs[s.player], on = fTough.on && S && !S.foe; if (C.own !== s.player || C.tOn !== on || C.nS !== (S ? S.blocks.length : 0)) { C.own = s.player; C.tOn = on; C.nS = S ? S.blocks.length : 0; const now = new Set(on ? S.blocks : []); for (const b of C.had || []) if (!now.has(b)) harden(s, C, b, 1); for (const b of now) harden(s, C, b, TOUGH); C.had = now; }
+}
+function harden(s, C, b, k) {
+  const B = s.blocks[b]; if (B.ghost || B.dead) return; if (!C.base) C.base = []; const o = C.base[b] || (C.base[b] = {lim: B.limit}), e = k > 1 ? STRETCH : 1;
+  C.K[b] = k; B.limit = k > 1 ? Math.round(o.lim * 1.25) : o.lim;
+  for (const l of B.links) { if (s.lbf[l] < 1e11) setM(s, C, l, k); s.lpe[l] *= e / C.E[l]; C.E[l] = e; }
+  for (const l of B.welds) if (s.lbf[l] < 1e11) setM(s, C, l, k);
+  const G = B.wg; if (G && G.ok) relink(s, C, b);
+}
+// dents: how bent it is, and easing the beams back to the length they were built
+function mend(s, C, dt) {
+  const L = PHYS.mine(s), l0 = s.l0, l00 = s.l00, lps = s.lps, lf = s.lf, on = fMend.on && s.time - C.hitT > 3; let D = 0, br = 0;
+  const k = on ? 1 - Math.exp(-dt * .45) : 0;
+  for (const b of L) {
+    const B = s.blocks[b]; if (B.dead || B.ghost) continue; br += B.broken; if (B.act) continue;
+    for (const l of B.links) { if (lf[l] & (BROKEN | RIGID)) continue; const p = lps[l]; if (p <= 0) continue; D += p; if (on) { l0[l] += (l00[l] - l0[l]) * k; lps[l] = p < 2e-3 ? 0 : p * (1 - k); } }
+    if (on && B.dmgAcc > 0) B.dmgAcc *= 1 - k;
+  }
+  if (C.dents >= 0 && (D > C.dents + .02 || br > C.br)) C.hitT = s.time;
+  C.dents = D; C.br = br; C.dmg = L.length ? D / L.length : 0;
+}
+// vehicles that hit each other: a moment later, when the metal has given, both are thrown back (momentum is kept) and up a little
+function knock(s, C) {
+  const P = s.player, S = s.structs[P]; if (!S) return;
+  for (let i = C.pend.length - 1; i >= 0; i--) {
+    const K = C.pend[i]; if (s.time < K.t) continue; C.pend.splice(i, 1);
+    const o = K.o, live = s.structs[o] && s.structs[o].blocks.some(b => !s.blocks[b].dead); if (K.p !== P || !live) continue;
+    const m = K.mu * .8 * K.v, up = .2 * K.v, a = Math.min(11, m / K.A), b = Math.min(11, m / K.B);
+    shove(s, P, -K.n[0] * a, Math.min(2.5, up * K.mu / K.A * 2), -K.n[2] * a); if (!K.gh) shove(s, o, K.n[0] * b, Math.min(3.5, up * K.mu / K.B * 2), K.n[2] * b);
+    s.shake = Math.min(1.5, s.shake + K.v * .05);
+  }
+  const pn = s.pn, pb = s.pb, ns = s.ns, B = s.blocks;
+  for (let p = 0; p < s.pairN; p++) {
+    const a = ns[pn[p]], b = B[pb[p]].sid; if (a === b || (a !== P && b !== P)) continue; const o = a === P ? b : a; if ((C.kt.get(o) || -9) > s.time - .8 || !vehicle(s, o)) continue;
+    const X = bodyV(s, P), Y = bodyV(s, o); if (!X || !Y || Y.fix || X.fix) { C.kt.set(o, s.time); continue; }
+    const n = [Y.c[0] - X.c[0], 0, Y.c[2] - X.c[2]], d = Math.hypot(n[0], n[2]); if (d < .3) continue; n[0] /= d; n[2] /= d;
+    const v = (X.v[0] - Y.v[0]) * n[0] + (X.v[2] - Y.v[2]) * n[2]; if (!(v > 4)) continue;
+    C.kt.set(o, s.time); C.pend.push({t: s.time + .1, p: P, o, n, v: Math.min(v, 40), A: X.M, B: Y.M, mu: X.M * Y.M / (X.M + Y.M), gh: B[s.structs[o].blocks[0]].ghost});
+  }
+}
+function bigBoom(s, boom, x, y, z, R, S, src) {
+  const C = st(s); boom.call(s, x, y, z, R, S, src); if (!(R > 1.5)) return;
+  const R2 = Math.min(R * 2.2, 40);
+  for (let sid = 1; sid < s.structs.length; sid++) {
+    const T = s.structs[sid]; if (!T.blocks.length || (sid === s.player && s.shieldT > 0)) continue; const f = T.blocks.find(b => !s.blocks[b].dead); if (f === undefined || s.blocks[f].ghost) continue;
+    const i = s.blocks[f].n[0]; if (Math.hypot(s.px[i] - x, s.py[i] - y, s.pz[i] - z) > R2 + 25 || (!s.awakeS[sid] && R < 5)) continue;
+    const Q = bodyV(s, sid); if (!Q || Q.fix) continue; const X = Q.c[0] - x, Y = Q.c[1] - y, Z = Q.c[2] - z, d = Math.hypot(X, Y, Z); if (d > R2) continue;
+    let v = Math.min(9, S * .22) * (1 - d / R2) * clamp(Math.sqrt(900 / Q.M), .05, 1.3); const O = C.kb.get(sid), was = O && s.time - O.t < 1 ? O.v : 0; v = Math.min(v, 10 - was); if (!(v > .2)) continue; C.kb.set(sid, {t: s.time, v: was + v});
+    const k = d > .1 ? v / d : 0; shove(s, sid, X * k, Math.max(0, Y * k) + v * .45, Z * k);
+  }
+  if (s.time - (C.bigT || -9) < .08 || s.lite) return; C.bigT = s.time; const w = Math.min(R, 14);
+  for (let k = 0; k < 26; k++) { const a = Math.random() * 6.283, u = Math.random(), q = Math.sqrt(1 - u * u) * w * 1.3; s.puff(x, y + .5, z, 'fire', Math.cos(a) * q, u * w * 1.2 + 3, Math.sin(a) * q, 1.8 + Math.random() * w * .25, .7 + Math.random() * .5); }
+  for (let k = 0; k < 14; k++) { const a = k / 14 * 6.283; s.puff(x, y + .4, z, 'smoke', Math.cos(a) * w * 1.6, 1.5 + Math.random() * 2, Math.sin(a) * w * 1.6, 2.4 + w * .15, 1.6 + Math.random()); }
+  s.spark(x, y, z, 40);
+}
+// slow motion uses the game's own speed setting (app.ts), only when it is at normal speed and nobody else is here, and puts it back
+// by the clock on the wall, so nothing that happens to the world can leave it stuck
+let slowEl = null; const SLOW = .3, alone = () => { const N = window.__ww.Net; try { return !N || !N.peers || !N.peers().length; } catch (e) { return false; } };
+function slowmo(s, C, dt) {
+  const v = s.vel, o = C.sv; let huge = false; const n = s.structs[s.player] ? s.structs[s.player].blocks.length : 0, live = PHYS.mine(s).reduce((a, b) => a + (s.blocks[b].dead ? 0 : 1), 0);
+  if (v) { if (o && dt > 0) { const j = Math.hypot(v[0] - o[0], v[1] - o[1], v[2] - o[2]); C.jolt = (C.jolt || 0) * Math.exp(-dt / .12) + (j < 60 ? j : 0); C.lost = (C.lost || 0) * Math.exp(-dt / .4) + Math.max(0, (C.live || live) - live); huge = C.jolt > 12 && (C.lost > 1.5 || C.jolt > 20); } C.sv = [v[0], v[1], v[2]]; }
+  C.live = live;
+  if (!huge || slowEl || s !== app.sim || app.ts !== 1 || app.paused || s.time < 1 || s.time - (C.slowT || -99) < 8 || !n || !alone()) return;
+  C.slowT = s.time; C.slows = (C.slows || 0) + 1; app.ts = SLOW; slowEl = setTimeout(() => { slowEl = null; if (app.ts === SLOW) app.ts = 1; }, 650);
+}
+PHYS.on('arcade', 'world', s => { const C = st(s); tough(s, C); own(s, (s, boom, x, y, z, R, S, src) => fBoom.on ? bigBoom(s, boom, x, y, z, R, S, src) : boom.call(s, x, y, z, R, S, src)); });
+PHYS.on('arcade', 'after', (s, dt) => {
+  const C = st(s); C.tick++; tough(s, C); C.md = (C.md || 0) + dt; if (C.tick % 6 === 0) { mend(s, C, C.md); C.md = 0; }
+  if (fKnock.on) knock(s, C); if (fSlow.on) slowmo(s, C, dt);
+});
+PHYS.hud('arcade', 'mend', s => { const C = s.phs && s.phs.crash; if (!C || !fMend.on || !(C.dmg > .15)) return null; const go = s.time - C.hitT > 3; return {label: go ? 'Repairing' : 'Dented', value: Math.round(Math.min(1, C.dmg / 4) * 100) + '%', bar: Math.min(1, C.dmg / 4), warn: !go}; });
+})(); } catch (e) { console.error('upgrade 74-crash.js:', e); }
 // ---- game/up/90-online.js ----
 try { (function () {
 // Upgrades: invite links (a link that opens the game straight into your room) and quick-chat buttons for phones.
