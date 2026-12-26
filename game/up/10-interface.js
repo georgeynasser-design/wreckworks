@@ -17,6 +17,16 @@ css.textContent = `
 .uph small { color: var(--dim); font: 400 12px var(--f-mono); }
 .upx { width: 36px; height: 36px; border-radius: 4px; background: var(--panel2); border: 1px solid var(--line); font-size: 18px; line-height: 1; }
 .upsec h3 { margin: 0 0 8px; font-size: 13px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
+.upsplit { overflow: hidden !important; height: min(760px, 100%); }
+.upscroll { flex: 1; min-height: 0; overflow: auto; margin: 0 -6px; padding: 2px 6px 8px; touch-action: pan-y; overscroll-behavior: contain; } .upscroll h3 { margin: 14px 0 8px; font-size: 13px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
+.uptabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; flex: none; } .uptabs button { flex: none; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--dim); padding: 8px 12px; font-size: 15px; font-weight: 700; letter-spacing: .06em; } .uptabs button.on { color: var(--amber); border-bottom-color: var(--amber); }
+.upveh { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 8px; } .upv { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel2); min-width: 0; } .upv img { width: 100%; max-width: 132px; aspect-ratio: 4 / 3; object-fit: contain; border-radius: 4px; background: radial-gradient(circle at 50% 40%, #2a3641, #10151a); } .upv b { font-size: 14px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .upv small { color: var(--dim); font: 400 11px var(--f-mono); } .upv.on { border-color: var(--amber); box-shadow: 0 0 0 1px var(--amber) inset; }
+.upgrid.wide { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); } .upnone { font: 400 13px/1.5 var(--f-mono); color: var(--dim); } .upnone b { color: var(--text); }
+#upHelp section h3 { margin: 6px 0 4px; font: 700 15px var(--f-disp); letter-spacing: .08em; text-transform: uppercase; color: var(--text); }
+#upMore { position: absolute; right: 8px; top: 48px; z-index: 12; display: grid; gap: 4px; padding: 6px; border-radius: 6px; background: var(--panel); border: 1px solid var(--line); } #upMore button { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border: 0; border-radius: 4px; background: var(--panel2); font-size: 15px; text-align: left; } #upMore svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#bMore { display: none; }
+@media (max-width: 760px) { #bMore { display: grid; } #bPhoto, #bHelp, #bReset { display: none; } }
+@media (max-width: 430px) { .brand i { display: none; } #top { gap: 5px; padding-left: 8px; padding-right: 8px; } .seg button { padding: 7px 9px; } }
 .upgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }
 .upcard { position: relative; text-align: left; border: 1px solid var(--line); border-radius: 6px; padding: 54px 10px 9px; min-height: 104px; overflow: hidden; background: var(--panel2); display: flex; flex-direction: column; gap: 3px; }
 .upcard::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 48px; background: var(--art); }
@@ -28,8 +38,8 @@ css.textContent = `
 .upchips { display: flex; flex-wrap: wrap; gap: 6px; } .upchips .lab { width: 100%; font: 500 11px var(--f-mono); color: var(--dim); margin-top: 4px; }
 .upchip { border: 1px solid var(--line); background: var(--panel2); border-radius: 999px; padding: 6px 12px; font-size: 14px; }
 .upchip.on { background: var(--amber); color: var(--amber-ink); border-color: var(--amber); }
-.upfoot { display: flex; gap: 8px; justify-content: flex-end; align-items: center; flex-wrap: wrap; position: sticky; bottom: -18px; margin: 0 -18px -18px; padding: 10px 18px 14px; background: linear-gradient(transparent, var(--panel) 30%); }
-.upfoot .sum { margin-right: auto; color: var(--dim); font: 400 12px var(--f-mono); } .upfoot .sum b { color: var(--text); font-weight: 500; }
+.upfoot { display: flex; gap: 8px; justify-content: flex-end; align-items: center; flex: none; border-top: 1px solid var(--line); padding-top: 10px; }
+.upfoot .sum { flex: 1; min-width: 0; color: var(--dim); font: 400 12px var(--f-mono); } .upfoot .sum b { color: var(--text); font-weight: 500; }
 .upbig { font-size: 17px; letter-spacing: .1em; text-transform: uppercase; padding: 11px 22px; border-radius: 4px; border: 1px solid var(--line); background: var(--panel2); }
 .upbig.go { background: var(--amber); color: var(--amber-ink); border-color: var(--amber); }
 #upHelp .tabs { display: flex; flex-wrap: wrap; gap: 6px; } #upHelp input { width: 100%; box-sizing: border-box; padding: 9px 12px; border-radius: 4px; border: 1px solid var(--line); background: var(--ink); color: var(--text); font: 400 14px var(--f-mono); user-select: text; -webkit-user-select: text; }
@@ -74,57 +84,75 @@ const SUITS = {Water: 'harbour', Warships: 'ocean', Space: 'orbit'};
 const kindOf = k => { for (const [n, l] of KIND) if (l.includes(k)) return n; return 'More'; };
 
 const hub = document.createElement('div'); hub.className = 'upov'; hub.id = 'upHub'; hub.hidden = true;
-hub.innerHTML = `<div class="glass" role="dialog" aria-modal="true" aria-labelledby="upHubT">
-  <div class="uph"><div><h2 id="upHubT">Where <span>to?</span></h2><small>Pick a place and something to take, then drive it or build on it.</small></div><button class="upx" id="upHubX" aria-label="Close">✕</button></div>
-  <div class="upsec"><h3>Place</h3><div class="upgrid" id="upScenes"></div></div>
-  <div class="upsec"><h3>Take</h3><div class="upchips" id="upTake"></div></div>
-  <div class="upfoot"><div class="sum" id="upSum"></div><button class="upbig" id="upHelpB">Controls</button><button class="upbig" id="upBuild">Build</button><button class="upbig go" id="upGo">Drive</button></div>
+hub.innerHTML = `<div class="glass upsplit" role="dialog" aria-modal="true" aria-labelledby="upHubT">
+  <div class="uph"><h2 id="upHubT">Where <span>to?</span></h2><button class="upx" id="upHubX" aria-label="Close">✕</button></div>
+  <div class="uptabs" role="tablist" id="upTabs"></div>
+  <div class="upscroll" id="upPane"></div>
+  <div class="upfoot"><div class="sum" id="upSum"></div><button class="upbig" id="upBuild">Build</button><button class="upbig go" id="upGo">Drive</button></div>
 </div>`;
 $('app').appendChild(hub);
-let pick = {sc: null, pr: null};
-function renderHub() {
-  const scs = Object.keys(W.SCENES).filter(k => !W.SCENES[k].hidden && k !== 'arena');
-  $('upScenes').innerHTML = scs.map(k => {
+// things to do: each picks a place that suits it and opens the right panel (or starts the race) on arrival
+const DO = {
+  race: {n: 'Race', d: 'Run the gates against the clock. Your best time is kept for each place.', art: 'linear-gradient(135deg, #e8463a 0 12%, #fff 12% 24%, #e8463a 24% 36%, #fff 36% 48%, #30353c 48%)', btn: 'rRace', go: 'Race'},
+  derby: {n: 'Demolition derby', d: 'Last car moving wins. Alone against driven cars, or with friends.', art: 'radial-gradient(circle at 50% 130%, #ffb02e 0 35%, transparent 36%), linear-gradient(#5d5446, #8a7f6e)', sc: 'arena', pr: 'derby', btn: 'rDerby', go: 'To the arena'},
+  battle: {n: 'Sea battle', d: 'Fleet battles, convoys, raids and submarine hunts.', art: 'linear-gradient(#c96a3a, #e8b070 46%, #1f4f7a 47%, #0d3552)', sc: 'ocean', pr: 'destroyer', btn: 'rNaval', go: 'To sea'},
+};
+let pick = {sc: null, pr: null, sv: null, act: null}, tabH = 'place';
+const thumb = (key, make) => { try { return W.buildThumb(key, make()); } catch (e) { return ''; } };
+const scOK = k => W.SCENES[k] && !W.SCENES[k].hidden && k !== 'arena';
+function renderHub(keep) {
+  const pane = $('upPane'), top = keep ? pane.scrollTop : 0, saves = W.garage();
+  $('upTabs').innerHTML = [['place', 'Places'], ['take', 'Vehicles'], ['mine', 'My builds'], ['do', 'Things to do']].map(([k, n]) => `<button role="tab" aria-selected="${k === tabH}" class="${k === tabH ? 'on' : ''}" data-tab="${k}">${n}</button>`).join('');
+  let h = '';
+  if (tabH === 'place') h = '<div class="upgrid">' + Object.keys(W.SCENES).filter(scOK).map(k => {
     const s = W.SCENES[k], d = SC[k] || ['', 'linear-gradient(#556, #223)'], g = s.g;
-    const tag = s.space ? 'Zero-g' : g && Math.abs(g - 9.81) > .5 ? (g / 9.81).toFixed(2).replace(/0$/, '') + ' g' : '';
+    const tag = s.space ? 'Zero-g' : g && Math.abs(g - 9.81) > .5 ? 'Gravity ' + Math.round(g / 9.81 * 100) + '%' : '';
     return `<button class="upcard${k === pick.sc ? ' on' : ''}" data-k="${k}" style="--art:${d[1]}">${NEW[k] ? '<em>New</em>' : ''}${k === app.scene ? '<i>You\'re here</i>' : tag ? `<i>${tag}</i>` : ''}<b>${esc(s.n)}</b><small>${esc(d[0])}</small></button>`;
-  }).join('');
-  const groups = {}; for (const k in W.PRESETS) (groups[kindOf(k)] = groups[kindOf(k)] || []).push(k);
-  let h = `<button class="upchip${pick.pr === null ? ' on' : ''}" data-p="">My build</button>`;
-  for (const n of [...KIND.map(x => x[0]), 'More']) if (groups[n]) h += `<div class="lab">${n}</div>` + groups[n].map(k => `<button class="upchip${pick.pr === k ? ' on' : ''}" data-p="${k}">${esc(W.PRESETS[k].n)}</button>`).join('');
-  $('upTake').innerHTML = h;
-  const sN = W.SCENES[pick.sc] ? W.SCENES[pick.sc].n : '', pN = pick.pr ? W.PRESETS[pick.pr].n : 'your own build';
-  $('upSum').innerHTML = `<b>${esc(pN)}</b> in <b>${esc(sN)}</b>`;
+  }).join('') + '</div>';
+  else if (tabH === 'take') {
+    const groups = {}; for (const k in W.PRESETS) (groups[kindOf(k)] = groups[kindOf(k)] || []).push(k);
+    h = `<div class="upveh"><button class="upv${!pick.pr && !pick.sv ? ' on' : ''}" data-p=""><img alt="" src="${thumb('cur' + app.cells.size + ':' + (app.hist || []).length, () => W.cellsArr())}"><b>What I have now</b></button></div>`;
+    for (const n of [...KIND.map(x => x[0]), 'More']) if (groups[n]) h += `<h3>${n}</h3><div class="upveh">` + groups[n].map(k => `<button class="upv${pick.pr === k ? ' on' : ''}" data-p="${k}"><img alt="" loading="lazy" src="${thumb('p:' + k, () => W.PRESETS[k].make())}"><b>${esc(W.PRESETS[k].n)}</b></button>`).join('') + '</div>';
+  } else if (tabH === 'mine') h = saves.length ? '<div class="upveh">' + saves.map((g, i) => { const r = W.decode(g.code); return `<button class="upv${pick.sv === i ? ' on' : ''}" data-s="${i}"><img alt="" src="${r && r.cells ? thumb(g.code, () => r.cells) : ''}"><b>${esc(g.name)}</b><small>${r && r.cells ? r.cells.length + ' blocks' : ''}</small></button>`; }).join('') + '</div>'
+    : '<p class="upnone">No saved builds yet. In the builder, open <b>Garage</b>, name your build and press Save, and it shows up here.</p>';
+  else h = '<div class="upgrid wide">' + Object.keys(DO).filter(k => $(DO[k].btn)).map(k => `<button class="upcard${pick.act === k ? ' on' : ''}" data-do="${k}" style="--art:${DO[k].art}"><b>${DO[k].n}</b><small>${DO[k].d}</small></button>`).join('') + '</div>';
+  pane.innerHTML = h; pane.scrollTop = top;
+  const A = pick.act && DO[pick.act], sN = W.SCENES[A && A.sc || pick.sc], pN = pick.sv !== null && saves[pick.sv] ? saves[pick.sv].name : pick.pr ? W.PRESETS[pick.pr].n : 'your current build';
+  $('upSum').innerHTML = `${A ? `<b>${esc(A.n)}</b>: ` : ''}<b>${esc(pN)}</b> in <b>${esc(sN ? sN.n : '')}</b>`;
+  $('upGo').textContent = A ? A.go : 'Go';
 }
-function openHub() {
-  pick = {sc: W.SCENES[app.scene] && !W.SCENES[app.scene].hidden && app.scene !== 'arena' ? app.scene : 'proving', pr: null};
+function openHub(t) {
+  pick = {sc: scOK(app.scene) ? app.scene : 'proving', pr: null, sv: null, act: null}; tabH = typeof t === 'string' ? t : 'place';
   for (const id of ['sheet', 'net', 'derby', 'garage', 'nbattle']) { const el = $(id); if (el) el.hidden = true; }
-  renderHub(); hub.hidden = false; setTimeout(() => { const b = hub.querySelector('.upcard.on'); if (b) b.focus(); }, 0);
+  $('bSet').classList.remove('on'); renderHub(); hub.hidden = false; setTimeout(() => { const b = hub.querySelector('.upcard.on') || $('upGo'); if (b) b.focus({preventScroll: true}); }, 0);
 }
 const closeHub = () => { hub.hidden = true; sv('wreckworks3d.hubSeen', 2); };
+// a ship in a field won't float and a rocket ship needs room: when the place can't work for the vehicle, move to one that does
+function suit(k) {
+  const want = SUITS[kindOf(k)], s = W.SCENES[pick.sc]; if (!want || !W.SCENES[want] || !s) return;
+  const wet = s.water !== undefined || s.naval || s.world, dry = kindOf(k) === 'Space' ? s.space || s.planet || s.world : wet; if (!dry) pick.sc = want;
+}
 hub.addEventListener('click', e => {
   if (e.target === hub) { closeHub(); return; }
-  const c = e.target.closest('.upcard'); if (c) { pick.sc = c.dataset.k; renderHub(); return; }
-  const p = e.target.closest('.upchip');
-  if (p) {
-    pick.pr = p.dataset.p || null;
-    // a ship in a field won't float: move the place to one that suits it, once
-    const want = pick.pr && SUITS[kindOf(pick.pr)], s = W.SCENES[pick.sc];
-    if (want && W.SCENES[want] && s && s.water === undefined && !s.naval) pick.sc = want;
-    renderHub();
-  }
+  const b = e.target.closest('button'); if (!b) return; const D = b.dataset;
+  if (D.tab) { tabH = D.tab; renderHub(); return; }
+  if (D.k) { const twice = pick.sc === D.k && e.detail > 1; pick.sc = D.k; pick.act = null; if (twice) go('run'); else renderHub(true); }
+  else if (D.p !== undefined) { pick.pr = D.p || null; pick.sv = null; if (pick.pr) suit(pick.pr); if (e.detail > 1) go('run'); else renderHub(true); }
+  else if (D.s !== undefined) { pick.sv = +D.s; pick.pr = null; if (e.detail > 1) go('run'); else renderHub(true); }
+  else if (D.do) { pick.act = pick.act === D.do ? null : D.do; if (pick.act && DO[D.do].pr && !pick.pr && pick.sv === null) pick.pr = DO[D.do].pr; renderHub(true); }
 });
 function go(mode) {
-  const p = pick; closeHub();
-  if (p.sc && p.sc !== app.scene) W.goScene(p.sc);
-  if (p.pr) { W.setCells(W.PRESETS[p.pr].make()); W.changed(); }
-  if (mode === 'build') W.setMode('build');
-  else if (app.mode !== 'run' || p.pr) W.startRun();
-  if (mode !== 'build' && app.mode !== 'run') W.setMode('run');
-  toast((p.pr ? W.PRESETS[p.pr].n : 'Your build') + ' · ' + W.SCENES[app.scene].n);
+  const p = pick, A = mode === 'run' && p.act ? DO[p.act] : null, sc = A && A.sc || p.sc; closeHub();
+  const sv0 = p.sv !== null ? W.garage()[p.sv] : null;
+  // the build first, then one world: loading it after the scene would build the place twice
+  let name = 'Your build';
+  if (sv0) { if (!W.takeSave(sv0)) return; name = sv0.name; } else if (p.pr) { W.takePreset(p.pr, true); name = W.PRESETS[p.pr].n; }
+  if (mode === 'build') { if (sc !== app.scene) W.goScene(sc); W.setMode('build'); toast(name + ' in the builder'); return; }
+  if (sc !== app.scene) W.goScene(sc); else if (app.mode !== 'run') W.setMode('run'); else W.startRun();
+  if (A) { const b = $(A.btn); setTimeout(() => { if (b && !b.classList.contains('on')) b.click(); }, 60); }
+  toast(name + ' · ' + W.SCENES[app.scene].n);
 }
 $('upHubX').onclick = closeHub; $('upGo').onclick = () => go('run'); $('upBuild').onclick = () => go('build');
-$('upHelpB').onclick = () => { closeHub(); openHelp(); };
 
 // a Play button in the top bar, and the brand opens it too
 const tr = document.querySelector('#top .top-r');
@@ -132,6 +160,17 @@ const pb = document.createElement('button'); pb.className = 'ic'; pb.id = 'bHub'
 pb.innerHTML = '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><path d="M14 14l6 3-6 3z"/></svg>';
 tr.insertBefore(pb, tr.firstChild); pb.onclick = () => hub.hidden ? openHub() : closeHub();
 const brand = document.querySelector('#top .brand'); if (brand) { brand.style.cursor = 'pointer'; brand.title = 'Places and vehicles'; brand.addEventListener('click', openHub); }
+
+// phones have no room for every button: the less-used ones fold into one, so Settings always stays on screen
+const mb = document.createElement('button'); mb.className = 'ic'; mb.id = 'bMore'; mb.title = 'More'; mb.setAttribute('aria-label', 'More buttons');
+mb.innerHTML = '<svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="4"/></svg>'; tr.insertBefore(mb, $('bSet'));
+const mm = document.createElement('div'); mm.id = 'upMore'; mm.hidden = true; $('app').appendChild(mm);
+mb.onclick = e => {
+  e.stopPropagation(); if (!mm.hidden) { mm.hidden = true; return; } mm.innerHTML = '';
+  for (const [id, n] of [['bReset', 'Reset'], ['bPhoto', 'Photo mode'], ['bHelp', 'Help']]) { const o = $(id); if (!o) continue; const b = document.createElement('button'); b.innerHTML = o.innerHTML + '<span>' + n + '</span>'; b.onclick = () => { mm.hidden = true; o.click(); }; mm.appendChild(b); }
+  mm.hidden = false;
+};
+addEventListener('pointerdown', e => { if (!mm.hidden && !mm.contains(e.target) && !mb.contains(e.target)) mm.hidden = true; }, true);
 
 // ---------- Help: the settings sheet's long controls list, as topics with search ----------
 const help = document.createElement('div'); help.className = 'upov'; help.id = 'upHelp'; help.hidden = true;
@@ -145,22 +184,30 @@ const topics = [];
   const ctl = [...document.querySelectorAll('#sheet h3')].find(h => h.textContent.trim() === 'Controls');
   const box = ctl && ctl.parentElement; if (!box) return;
   for (const p of box.querySelectorAll('p.note')) {
-    const t = p.textContent, m = t.match(/^([A-Z][A-Za-z\- ]{2,22}):/);
+    const t = p.textContent, m = t.match(/^\s*([A-Z][A-Za-z\- ]{2,22}?)(?: \([^)]*\))?:/);
     topics.push({t: m ? m[1] : 'Basics', h: p.innerHTML});
   }
-  topics.push({t: 'Menus', h: 'The grid button at the top (or the Wreckworks name) opens Places and vehicles. <b>F1</b> opens this help. <b>Tab</b> switches between building and driving. <b>Enter</b> chats when you\'re online. <b>Esc</b> closes any of these panels.'});
+  topics.push({t: 'Menus', h: 'The grid button at the top (or the Wreckworks name) opens Places and vehicles. <b>F1</b> opens this help. <b>Tab</b> switches between building and driving. In the builder, <b>Shift+click</b> fills the box between your last part and the one you click (Shift and right-click clears it), and <b>Ctrl+Y</b> redoes. <b>Enter</b> chats when you\'re online. <b>Esc</b> closes any of these panels.'});
   // the sheet keeps a short pointer instead of the wall of text
   box.innerHTML = '<h3>Controls</h3><button class="btn" id="upHelpOpen">Open help and controls (F1)</button>';
   $('upHelpOpen').onclick = () => { $('sheet').hidden = true; openHelp(); };
 })();
-const order = []; for (const x of topics) if (!order.includes(x.t)) order.push(x.t);
-let tab = 'Basics';
+// about 27 notes in seven groups; anything new lands in More
+const GROUP = {Start: ['Basics', 'Menus', 'Run tools', 'Minimap'], Build: ['Build', 'Shapes', 'Welding', 'Sharing', 'Moving parts', 'Configure'], Engines: ['Engines', 'Jets', 'Tanks', 'Rotors', 'Tail rotor', 'Wings'], Fight: ['Combat', 'Guns', 'Target map', 'Your own missiles'], Sea: ['Boats', 'Submarines', 'Sea weapons', 'Radar and stealth', 'Sea battles'], Worlds: ['Other worlds', 'Earth orbit', 'On foot', 'The ground gives way']};
+const groupOf = t => { for (const k in GROUP) if (GROUP[k].includes(t)) return k; return 'More'; };
+let tab = 'Start';
+UP.help = (t, h) => topics.push({t, h});   // other upgrades add their own notes
 function renderHelp() {
-  const q = $('upHelpQ').value.trim().toLowerCase();
-  $('upHelpTabs').innerHTML = q ? '' : order.map(t => `<button class="upchip${t === tab ? ' on' : ''}" data-t="${esc(t)}">${esc(t)}</button>`).join('');
-  const list = q ? topics.filter(x => (x.t + ' ' + x.h.replace(/<[^>]+>/g, '')).toLowerCase().includes(q)) : topics.filter(x => x.t === tab);
-  const mark = h => !q ? h : h.replace(/>([^<]+)</g, (m, s) => '>' + s.replace(new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), x => `<mark>${x}</mark>`) + '<');
-  $('upHelpBody').innerHTML = list.length ? list.map(x => `<p>${q ? `<b>${esc(x.t)} ·</b> ` : ''}${mark('>' + x.h + '<').slice(1, -1)}</p>`).join('') : '<p class="empty">Nothing about that. Try a shorter word.</p>';
+  const q = $('upHelpQ').value.trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean);
+  const tabs = [...Object.keys(GROUP), 'More'].filter(k => topics.some(x => groupOf(x.t) === k));
+  $('upHelpTabs').innerHTML = q ? '' : tabs.map(t => `<button class="upchip${t === tab ? ' on' : ''}" data-t="${esc(t)}">${esc(t)}</button>`).join('');
+  const text = x => (x.t + ' ' + x.h.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&')).toLowerCase();
+  const list = q ? topics.filter(x => { const t = text(x); return words.every(w => t.includes(w)); }) : topics.filter(x => groupOf(x.t) === tab);
+  const rx = q && new RegExp('(' + words.map(w => esc(w).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi');
+  const mark = h => rx ? h.replace(/(<[^>]*>)|([^<]+)/g, (m, tg, tx) => tg || tx.replace(rx, '<mark>$1</mark>')) : h;
+  // the notes open with their own topic ("Boats: ..."): the heading says it instead
+  const strip = x => x.h.replace(new RegExp('^\\s*' + x.t + '( \\([^)]*\\))?:\\s*'), '');
+  $('upHelpBody').innerHTML = list.length ? list.map(x => `<section><h3>${esc(x.t)}</h3><p>${mark(strip(x))}</p></section>`).join('') : '<p class="empty">Nothing about that. Try a shorter word.</p>';
 }
 function openHelp() { hub.hidden = true; renderHelp(); help.hidden = false; setTimeout(() => $('upHelpQ').focus(), 0); }
 const closeHelp = () => { help.hidden = true; };
@@ -197,9 +244,9 @@ addEventListener('keydown', e => {
   vw.after(fw);
   let vol = +ld('wreckworks3d.vol', 1); if (!(vol >= 0 && vol <= 1.5)) vol = 1;
   const S = W.Sound, BASE = .55;
-  const apply = () => { $('upVol').value = vol; $('upVolV').textContent = Math.round(vol * 100) + '%'; if (S.master && app.sound) S.master.gain.value = BASE * vol; };
+  const apply = () => { $('upVol').value = vol; $('upVolV').textContent = Math.round(vol * 100) + '%'; if (S.master && app.sound) S.master.gain.setTargetAtTime(BASE * vol, S.ctx.currentTime, .03); };
   // Sound makes its master gain on the first tap; set ours once it exists, and again whenever sound is switched back on
-  const mute = S.mute.bind(S); S.mute = on => { mute(on); if (on && S.master) setTimeout(() => { S.master.gain.value = BASE * vol; }, 30); };
+  S.mute = on => { S.on = on; if (on) S.init(); if (S.master) S.master.gain.setTargetAtTime(on ? BASE * vol : 0, S.ctx.currentTime, .05); };
   const init = S.init.bind(S); S.init = () => { const had = !!S.ctx; init(); if (!had && S.master) S.master.gain.value = BASE * vol; };
   $('upVol').addEventListener('input', e => { vol = +e.target.value; sv('wreckworks3d.vol', vol); apply(); if (vol > 0 && !app.sound) sb.click(); });
   apply();
