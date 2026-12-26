@@ -29,6 +29,7 @@ const list = (sim, k) => Naval.st(sim).parts[k] || [];
 const mine = (sim, sid) => sid === sim.player;
 const srcOf = (S, k) => ({by: S.by, k, sid: S.sid});
 
+const ARM = {armor: 1, hhull: 1};   // what counts as armour plate, shapes of it included
 // ---------- who and where ----------
 // where a vessel is right now, how it moves, and whether it is flying or under water
 function track(sim, sid) {
@@ -201,12 +202,12 @@ function stepShells(sim, st, dt) {
       const B = sim.blocks[h.b], P = at(h.t); if (B.dead) continue;
       hitmark(sim, S, B); sim.spark(P[0], P[1], P[2], S.k === 'r' ? 5 : 8);
       const low = P[1] < sim.seaAt(P[0], P[2]) + 1.1;
-      if (S.k === 'd') { if (!B.ghost) { sim.hurt(h.b, G.dmg, srcOf(S, NAMES.d)); if (low) flood(sim, h.b, .2); } burst(at(h.t + (B.mat === 'armor' ? -.2 : .35)), B.mat === 'armor' ? .72 : 1); break; }   // armour makes it burst on the outside
+      if (S.k === 'd') { if (!B.ghost) { sim.hurt(h.b, G.dmg, srcOf(S, NAMES.d)); if (low) flood(sim, h.b, .2); } burst(at(h.t + (ARM[B.mat] ? -.2 : .35)), ARM[B.mat] ? .72 : 1); break; }   // armour makes it burst on the outside
       if (S.k === 'b') {
         // heavy shells go through the deck and burst a few metres further in; armour uses up more of that
         if (!B.ghost) { sim.hurt(h.b, G.dmg, srcOf(S, NAMES.b)); if (low) flood(sim, h.b, .5); }
-        S.pen -= B.mat === 'armor' ? 2 : 1; if (S.fuse === undefined) S.fuse = h.t + 3.2;
-        if (S.pen <= 0) { burst(at(h.t + .5), B.mat === 'armor' ? .85 : 1); break; }
+        S.pen -= ARM[B.mat] ? 2 : 1; if (S.fuse === undefined) S.fuse = h.t + 3.2;
+        if (S.pen <= 0) { burst(at(h.t + .5), ARM[B.mat] ? .85 : 1); break; }
         continue;
       }
       // round shot: smashes through, losing some of its speed in each block
@@ -747,7 +748,7 @@ PRESETS.destroyer = {n: 'Destroyer', make() {
   for (let i = -6; i <= 6; i++) f.box('hull', i, i, 0, 0, -1, 1)('hull', i, 1, -1)('hull', i, 1, 1).box('hull', i, i, 2, 2, -1, 1);
   for (const i of [-6, -2, 2, 6]) f('bulkhead', i, 1, 0);
   f('hull', 7, 0, 0).box('hull', 7, 8, 1, 2, 0, 0)('hull', 9, 2, 0)('hull', 7, 2, -1)('hull', 7, 2, 1).box('hull', -7, -7, 1, 2, -1, 1)('hull', -7, 0, 0);
-  f.box('keel', -6, 4, -1, -1, 0, 0).box('hull', -4, 3, 1, 1, -2, -2).box('hull', -4, 3, 1, 1, 2, 2)('sonar', 5, -1, 0)('screw', -7, 0, -1, 0)('screw', -7, 0, 1, 0)('rudder', -8, 0, 0, 2)('pump', 0, 1, 0)('pump', -4, 1, 0);
+  f.box('keel', -6, 4, -1, -1, 0, 0).box('hull', -4, 3, 1, 1, -2, -2).box('hull', -4, 3, 1, 1, 2, 2)('sonar', 5, -1, 0)('hull', -7, 1, -2)('hull', -7, 1, 2)('bigscrew', -7, 0, -2, 0)('bigscrew', -7, 0, 2, 0)('rudder', -8, 0, 0, 2)('pump', 0, 1, 0)('pump', -4, 1, 0);
   f('deckgun', 5, 3, 0, 0)('vls', 3, 3, 0)('alu', 1, 3, 0)('alu', 0, 3, 0)('helm', 1, 4, 0)('radar', 0, 4, 0)('asm', -1, 3, 1, 4)('asm', -1, 3, -1, 5)('chaff', -1, 3, 0)('alu', -3, 3, 0)('ciws', -3, 4, 0, 2)('deckgun', -5, 3, 0, 2);
   return f.cells();
 }};

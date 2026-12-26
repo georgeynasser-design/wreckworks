@@ -386,7 +386,7 @@ button { cursor: pointer; }
 .eSeg button.on { background: var(--amber); border-color: var(--amber); color: var(--amber-ink); }
 .blk.add { border-style: dashed; color: var(--amber); }
 .blk i.svg { border: 0; background: none; } .blk i.svg svg { width: 100%; height: 100%; display: block; }
-.fmats { flex: none; display: grid; grid-template-columns: repeat(5, auto); gap: 3px; align-content: center; padding-right: 4px; }
+.fmats { flex: none; display: grid; grid-template-columns: repeat(8, auto); gap: 3px; align-content: center; padding-right: 4px; }
 .fmat { display: flex; align-items: center; gap: 4px; background: var(--panel2); border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; color: #c4ced8; font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; white-space: nowrap; }
 .fmat i { width: 10px; height: 10px; border-radius: 2px; border: 1px solid rgba(0,0,0,.5); }
 .fmat.on { border-color: var(--amber); box-shadow: inset 0 0 0 1px var(--amber); color: #fff; }
@@ -435,7 +435,7 @@ button { cursor: pointer; }
   /* builder: a lower, tighter dock */
   #dBuild { padding: 6px 10px; border-radius: 14px; }
   .cats button { font-size: 10.5px; letter-spacing: .05em; padding: 1px 4px 4px; }
-  .fmats { grid-template-columns: repeat(5, auto); gap: 2px; } .fmat { padding: 2px 4px; font-size: 9px; letter-spacing: .02em; }
+  .fmats { grid-template-columns: repeat(8, auto); gap: 2px; } .fmat { padding: 2px 4px; font-size: 9px; letter-spacing: .02em; }
   #palette { margin-top: 4px !important; }
   .blk { width: 64px; padding: 4px 2px 3px; gap: 2px; } .blk i { width: 22px; height: 22px; } .blk i.thin { height: 8px; margin: 7px 0; }
   .blk b { font-size: 10px; max-width: 60px; } .blk small { display: none; }
@@ -5949,14 +5949,20 @@ const MATI = {
   foam:     {n: 'Foam',      kg: 4,   vol: 1,   tile: 7,  col: '#e7cf5c'},
   brick:    {n: 'Brick',     kg: 60,  vol: .03, tile: 8,  col: '#a5513f'},
   concrete: {n: 'Concrete',  kg: 100, vol: .04, tile: 9,  col: '#9c988e'},
-  lead:     {n: 'Lead',      kg: 300, vol: .03, tile: 10, col: '#55595f'},
+  lead:     {n: 'Ballast',   kg: 300, vol: .03, tile: 10, col: '#55595f'},
   kevlar:   {n: 'Kevlar',    kg: 35,  vol: .3,  tile: 39, col: '#c9a64a'},
   ceramic:  {n: 'Ceramic',   kg: 70,  vol: .05, tile: 40, col: '#d9d4c7'},
   bglass:   {n: 'Armoured glass', kg: 60, vol: .02, tile: 41, col: '#7fc9dc', glass: 1},
   ice:      {n: 'Ice',       kg: 18,  vol: .98, tile: 42, col: '#cdeefa'},
+  // the ship plates as shape materials: the same weight, float and look as their blocks (tiles 56 to 61 are drawn in game/naval/10-float.js)
+  hull:     {n: 'Hull plate', kg: 42, vol: .92, tile: 56, col: '#5d6f7f'},
+  hhull:    {n: 'Armoured hull', kg: 130, vol: .9, tile: 57, col: '#47525d'},
+  phull:    {n: 'Pressure hull', kg: 95, vol: .9, tile: 58, col: '#39434d'},
+  teak:     {n: 'Teak deck', kg: 22,  vol: .9,  tile: 60, col: '#c79f6b'},
+  stealth:  {n: 'Stealth panel', kg: 38, vol: .85, tile: 61, col: '#20262b'},
 };
 // the materials a shape can be made of (the order is saved in builds: only add to the end)
-const FORM_MATS = ['alu', 'steel', 'titan', 'carbon', 'wood', 'glass', 'rubber', 'plastic', 'armor', 'foam'];
+const FORM_MATS = ['alu', 'steel', 'titan', 'carbon', 'wood', 'glass', 'rubber', 'plastic', 'armor', 'foam', 'lead', 'hull', 'hhull', 'phull', 'teak', 'stealth'];
 
 const FORMS = (() => {
   const R2 = Math.SQRT1_2, R3 = 1 / Math.sqrt(3), P5 = 1 / Math.hypot(.5, 1);
@@ -6362,8 +6368,10 @@ const cellMass = c => { const bt = BT[c.t]; return bt.ice ? ICE.derive(c.e).mass
 // a cell whose wheel is driven (a motor wheel, a track, or a custom wheel set to Driven)
 const drivenCell = c => { const bt = BT[c.t]; return bt.wheel >= 2 || (!!bt.cwheel && !!c.e && !!c.e.drv); };
 // how hard each material is to damage with weapons (1 = normal) and how well it burns
-const TOUGH = {armor: .35, titan: .5, steel: .6, lead: .6, alu: .9, carbon: 1.1, wood: 1.2, foam: 1.5, rubber: .8, glass: 1.6, brick: .9, concrete: .7, tnt: 1.2, anchor: 0, plastic: 1.3, kevlar: .4, ceramic: .28, bglass: .55, ice: 1.5};
-const BURN = {wood: 1.6, foam: 2, rubber: 1.2, carbon: 1, tnt: 1, alu: .45, steel: .22, titan: .18, armor: .1, glass: .35, brick: .12, concrete: .08, lead: .3, anchor: 0, plastic: 1.6, kevlar: .5, ceramic: .02, bglass: .3, ice: 0};
+// ship plates are as strong, and burn as well, as what they're made of
+for (const [k, m] of [['hull', 'steel'], ['hhull', 'armor'], ['phull', 'titan'], ['teak', 'wood'], ['stealth', 'kevlar']]) MATS[k] = MATS[m];
+const TOUGH = {hull: .6, hhull: .35, phull: .5, teak: 1.2, stealth: .4, armor: .35, titan: .5, steel: .6, lead: .6, alu: .9, carbon: 1.1, wood: 1.2, foam: 1.5, rubber: .8, glass: 1.6, brick: .9, concrete: .7, tnt: 1.2, anchor: 0, plastic: 1.3, kevlar: .4, ceramic: .28, bglass: .55, ice: 1.5};
+const BURN = {hull: .22, hhull: .1, phull: .18, teak: 1.6, stealth: .5, wood: 1.6, foam: 2, rubber: 1.2, carbon: 1, tnt: 1, alu: .45, steel: .22, titan: .18, armor: .1, glass: .35, brick: .12, concrete: .08, lead: .3, anchor: 0, plastic: 1.6, kevlar: .5, ceramic: .02, bglass: .3, ice: 0};
 const AMMO = {flare: 3, smoke: 2, layer: 4, bomb: 6, rpod: 4};
 BT.seeker = {n: 'Seeker', cat: 5, mat: 'alu', m: 15, vol: .3, tile: 36, seeker: 1, dir: 1, col: '#d94f4f', d: 'Guidance for missiles you build: put it on a part that hangs off a separator, with a rocket (or jet) and TNT. Its motors stay off until you let go (B), then it lights them, steers at your locked or map target (or straight on) and blows up beside it.'};
 BT.nuke = {n: 'Nuke', cat: 5, mat: 'steel', m: 400, vol: .6, tile: 20, tnt: [9, 40], nuke: 1, col: '#c9d64a', d: 'A nuclear bomb. Press X to set it off (or give it its own key in Configure), drop it, or put it on a missile with a Seeker. Everything within 1.5 km is vaporised, the blast tears things apart out to about 3.5 km and throws them about out to 6 km. A raised shield or the invincible cheat saves your own vehicle.'};
@@ -11568,7 +11576,7 @@ class View {
     this.batches = []; this.wheelObjs = []; this.engObjs = []; this.gadObjs = []; this.partObjs = []; this.beltObjs = [];
     PartKit.init(this); this.initFx();
     if (!this.envRT) this.applyTod();
-    const METAL = {steel: 1, alu: 1, titan: 1, armor: 1, lead: 1, anchor: 1};
+    const METAL = {hull: 1, hhull: 1, phull: 1, steel: 1, alu: 1, titan: 1, armor: 1, lead: 1, anchor: 1};
     const vis = sim.blocks.filter(B => !B.invisible && !(B.dead && B.ghost) && !PartKit.has(B.t));
     // shapes and custom wing panels have their own meshes
     const forms = vis.filter(B => B.form), wings = vis.filter(B => B.cw), boxes = vis.filter(B => !B.form && !B.cw);
@@ -15881,6 +15889,7 @@ BT.keel.d = 'Heavy fin along the bottom: stops you rolling over and sliding side
 
 // ---------- what counts as a wall ----------
 // 2: keeps water out. 1: machinery: fills its own cell but doesn't divide a compartment. 0: water goes straight past it
+const PLATE = {hull: 1, hhull: 1, phull: 1, stealth: 1};   // shapes made of ship plate behave like the plates themselves
 function wallOf(B) {
   const bt = B.bt;
   if (bt.wt || bt.hull || bt.keel || bt.ram || bt.unsink && !bt.life || B.t === 'helm' || B.t === 'cockpit' || bt.neon) return 2;
@@ -15905,7 +15914,7 @@ function at(sim, b, d, out) {
 function analyse(sim, S, old) {
   const blocks = sim.blocks, fl = S.fl = {comps: [], holes: [], leaks: [], own: false, n0: 0, alive: 0, F: 0, reserve: 1, t: 0, tick: 0, wetT: 0, underT: 0, rollT: 0, sub: isSub(sim, S), cells: new Map(), at: new Map(), bulk0: 0};
   const list = S.blocks.filter(b => !blocks[b].dead);
-  fl.n0 = fl.alive = list.length; fl.hull = list.some(b => blocks[b].bt.hull || blocks[b].bt.wt);
+  fl.n0 = fl.alive = list.length; fl.hull = list.some(b => blocks[b].bt.hull || blocks[b].bt.wt || PLATE[blocks[b].mat]);
   if (!list.length) return fl;
   // a remote player's blocks come without build positions: work them out from where they are
   if (S.ghost) {
@@ -16262,7 +16271,7 @@ Naval.on('after', (sim, dt) => {
 // twitch in waves; (2) long hulls slip along their length; (3) keels grip sideways; (4) drag is worked out every fourth step.
 Naval.on('block', (sim, B) => {
   const bt = B.bt; if (B.cdF || B.ghost) return;
-  if (bt.ram || bt.keel) { B.cdF = [.12, .12, 1, 1, 1, 1]; B.cdR = B.cdF; } else if (bt.hull || bt.wt && bt.cat === 7) { B.cdF = [.3, .3, 1, 1, 1, 1]; B.cdR = [.4, .4, 1, 1, 1, 1]; }
+  if (bt.ram || bt.keel) { B.cdF = [.12, .12, 1, 1, 1, 1]; B.cdR = B.cdF; } else if (bt.hull || bt.wt && bt.cat === 7 || PLATE[B.mat]) { B.cdF = [.3, .3, 1, 1, 1, 1]; B.cdR = [.4, .4, 1, 1, 1, 1]; }
 });
 const NHO = new WeakMap();
 Sim.prototype.hydro = function (h) {
@@ -17622,7 +17631,7 @@ function rebuild(sim, S, C) {
   // the boat's axes come from a few undamaged blocks near its middle
   C.refs = L.filter(b => !BT[sim.blocks[b].t].plane).sort((a, b) => { const A = sim.blocks[a], B = sim.blocks[b]; return Math.abs(A.gi + .5 - x) + Math.abs(A.gj + .5 - y) + Math.abs(A.gk + .5 - z) - Math.abs(B.gi + .5 - x) - Math.abs(B.gj + .5 - y) - Math.abs(B.gk + .5 - z); }).slice(0, 5);
   // a submarine is one long smooth body, not a stack of cubes: the faces that lead and trail as it goes ahead count for little
-  if (bal.length && (pl.length || L.some(b => sim.blocks[b].bt.crush))) for (const b of L) { const B = sim.blocks[b]; if (B._sl || B.aero !== 1) continue; B._sl = true; const k = B.bt.hull || B.bt.wt || B.form || B.bt.eng ? .13 : .3, F = B.cdF, T = B.cdR; B.cdF = [k, k, ...(F ? F.slice(2) : [1, 1, 1, 1])]; B.cdR = [k, k, ...(T ? T.slice(2) : [1, 1, 1, 1])]; }
+  if (bal.length && (pl.length || L.some(b => sim.blocks[b].bt.crush || sim.blocks[b].mat === 'phull'))) for (const b of L) { const B = sim.blocks[b]; if (B._sl || B.aero !== 1) continue; B._sl = true; const k = B.bt.hull || B.bt.wt || B.form || B.bt.eng ? .13 : .3, F = B.cdF, T = B.cdR; B.cdF = [k, k, ...(F ? F.slice(2) : [1, 1, 1, 1])]; B.cdR = [k, k, ...(T ? T.slice(2) : [1, 1, 1, 1])]; }
   C.has = {trim: Naval.has(sim, 'trimctl', S.id), air: L.filter(b => sim.blocks[b].bt.air).length};
 }
 // net lift (kg) at a ballast setting: all the spare buoyancy when empty, neutral at half, E heavy when full. Gentle round neutral.
@@ -17813,7 +17822,7 @@ function bubbles(sim, C, k) {
 function limOf(B) {
   if (B._cr !== undefined) return B._cr;
   const bt = B.bt; let v = Infinity;
-  if (bt.crush) v = bt.crush; else if (bt.unsink || B.t === 'foam' || B.mat === 'foam') v = 200;
+  if (bt.crush) v = bt.crush; else if (B.mat === 'phull') v = 260; else if (B.mat === 'hull' || B.mat === 'hhull' || B.mat === 'stealth') v = SOFT; else if (bt.unsink || B.t === 'foam' || B.mat === 'foam') v = 200;
   else if (bt.wpn && bt.wt) v = 260;
   else if (bt.wt || (B.vol0 || 0) >= .6) v = SOFT;
   return B._cr = v;
@@ -18963,6 +18972,7 @@ const list = (sim, k) => Naval.st(sim).parts[k] || [];
 const mine = (sim, sid) => sid === sim.player;
 const srcOf = (S, k) => ({by: S.by, k, sid: S.sid});
 
+const ARM = {armor: 1, hhull: 1};   // what counts as armour plate, shapes of it included
 // ---------- who and where ----------
 // where a vessel is right now, how it moves, and whether it is flying or under water
 function track(sim, sid) {
@@ -19135,12 +19145,12 @@ function stepShells(sim, st, dt) {
       const B = sim.blocks[h.b], P = at(h.t); if (B.dead) continue;
       hitmark(sim, S, B); sim.spark(P[0], P[1], P[2], S.k === 'r' ? 5 : 8);
       const low = P[1] < sim.seaAt(P[0], P[2]) + 1.1;
-      if (S.k === 'd') { if (!B.ghost) { sim.hurt(h.b, G.dmg, srcOf(S, NAMES.d)); if (low) flood(sim, h.b, .2); } burst(at(h.t + (B.mat === 'armor' ? -.2 : .35)), B.mat === 'armor' ? .72 : 1); break; }   // armour makes it burst on the outside
+      if (S.k === 'd') { if (!B.ghost) { sim.hurt(h.b, G.dmg, srcOf(S, NAMES.d)); if (low) flood(sim, h.b, .2); } burst(at(h.t + (ARM[B.mat] ? -.2 : .35)), ARM[B.mat] ? .72 : 1); break; }   // armour makes it burst on the outside
       if (S.k === 'b') {
         // heavy shells go through the deck and burst a few metres further in; armour uses up more of that
         if (!B.ghost) { sim.hurt(h.b, G.dmg, srcOf(S, NAMES.b)); if (low) flood(sim, h.b, .5); }
-        S.pen -= B.mat === 'armor' ? 2 : 1; if (S.fuse === undefined) S.fuse = h.t + 3.2;
-        if (S.pen <= 0) { burst(at(h.t + .5), B.mat === 'armor' ? .85 : 1); break; }
+        S.pen -= ARM[B.mat] ? 2 : 1; if (S.fuse === undefined) S.fuse = h.t + 3.2;
+        if (S.pen <= 0) { burst(at(h.t + .5), ARM[B.mat] ? .85 : 1); break; }
         continue;
       }
       // round shot: smashes through, losing some of its speed in each block
@@ -19681,7 +19691,7 @@ PRESETS.destroyer = {n: 'Destroyer', make() {
   for (let i = -6; i <= 6; i++) f.box('hull', i, i, 0, 0, -1, 1)('hull', i, 1, -1)('hull', i, 1, 1).box('hull', i, i, 2, 2, -1, 1);
   for (const i of [-6, -2, 2, 6]) f('bulkhead', i, 1, 0);
   f('hull', 7, 0, 0).box('hull', 7, 8, 1, 2, 0, 0)('hull', 9, 2, 0)('hull', 7, 2, -1)('hull', 7, 2, 1).box('hull', -7, -7, 1, 2, -1, 1)('hull', -7, 0, 0);
-  f.box('keel', -6, 4, -1, -1, 0, 0).box('hull', -4, 3, 1, 1, -2, -2).box('hull', -4, 3, 1, 1, 2, 2)('sonar', 5, -1, 0)('screw', -7, 0, -1, 0)('screw', -7, 0, 1, 0)('rudder', -8, 0, 0, 2)('pump', 0, 1, 0)('pump', -4, 1, 0);
+  f.box('keel', -6, 4, -1, -1, 0, 0).box('hull', -4, 3, 1, 1, -2, -2).box('hull', -4, 3, 1, 1, 2, 2)('sonar', 5, -1, 0)('hull', -7, 1, -2)('hull', -7, 1, 2)('bigscrew', -7, 0, -2, 0)('bigscrew', -7, 0, 2, 0)('rudder', -8, 0, 0, 2)('pump', 0, 1, 0)('pump', -4, 1, 0);
   f('deckgun', 5, 3, 0, 0)('vls', 3, 3, 0)('alu', 1, 3, 0)('alu', 0, 3, 0)('helm', 1, 4, 0)('radar', 0, 4, 0)('asm', -1, 3, 1, 4)('asm', -1, 3, -1, 5)('chaff', -1, 3, 0)('alu', -3, 3, 0)('ciws', -3, 4, 0, 2)('deckgun', -5, 3, 0, 2);
   return f.cells();
 }};
@@ -20761,7 +20771,7 @@ function sig(sim, sid) {
     const B = sim.blocks[b]; if (B.dead || B.invisible) continue;
     const bt = B.bt, y = (py[B.n[0]] + py[B.n[7]]) / 2, f = B._sf === undefined ? 1.5 : B._sf;
     if (bt.naval) r.naval = true;
-    if (y > sea + .2) { A += f; Ar += f * (bt.ram_ ? .05 : B.form && SHARP.has(B.fkey) ? .4 : SOFT[B.mat] || 1); if (bt.radar && bt.radar > r.R) { r.R = bt.radar; r.sharp = !!bt.sharp; } if (bt.jam) r.jam = true; }
+    if (y > sea + .2) { A += f; Ar += f * (bt.ram_ || B.mat === 'stealth' ? .05 : B.form && SHARP.has(B.fkey) ? .4 : SOFT[B.mat] || 1); if (bt.radar && bt.radar > r.R) { r.R = bt.radar; r.sharp = !!bt.sharp; } if (bt.jam) r.jam = true; }
     else { U += f; if (bt.anech) Ua += f; if (bt.sonar) { if (bt.tow) r.tow = bt.sonar; else r.son = Math.max(r.son, bt.sonar); r.tb = bt.tow ? b : r.tb; } }
     if (bt.tow && y > sea + .2 && y < sea + 3.5) { r.tow = bt.sonar; r.tb = b; }   // the winch can sit on a low stern: only the cable has to be wet
     if (bt.cloak) r.cloak = true;

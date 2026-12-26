@@ -21,6 +21,7 @@ BT.keel.d = 'Heavy fin along the bottom: stops you rolling over and sliding side
 
 // ---------- what counts as a wall ----------
 // 2: keeps water out. 1: machinery: fills its own cell but doesn't divide a compartment. 0: water goes straight past it
+const PLATE = {hull: 1, hhull: 1, phull: 1, stealth: 1};   // shapes made of ship plate behave like the plates themselves
 function wallOf(B) {
   const bt = B.bt;
   if (bt.wt || bt.hull || bt.keel || bt.ram || bt.unsink && !bt.life || B.t === 'helm' || B.t === 'cockpit' || bt.neon) return 2;
@@ -45,7 +46,7 @@ function at(sim, b, d, out) {
 function analyse(sim, S, old) {
   const blocks = sim.blocks, fl = S.fl = {comps: [], holes: [], leaks: [], own: false, n0: 0, alive: 0, F: 0, reserve: 1, t: 0, tick: 0, wetT: 0, underT: 0, rollT: 0, sub: isSub(sim, S), cells: new Map(), at: new Map(), bulk0: 0};
   const list = S.blocks.filter(b => !blocks[b].dead);
-  fl.n0 = fl.alive = list.length; fl.hull = list.some(b => blocks[b].bt.hull || blocks[b].bt.wt);
+  fl.n0 = fl.alive = list.length; fl.hull = list.some(b => blocks[b].bt.hull || blocks[b].bt.wt || PLATE[blocks[b].mat]);
   if (!list.length) return fl;
   // a remote player's blocks come without build positions: work them out from where they are
   if (S.ghost) {
@@ -402,7 +403,7 @@ Naval.on('after', (sim, dt) => {
 // twitch in waves; (2) long hulls slip along their length; (3) keels grip sideways; (4) drag is worked out every fourth step.
 Naval.on('block', (sim, B) => {
   const bt = B.bt; if (B.cdF || B.ghost) return;
-  if (bt.ram || bt.keel) { B.cdF = [.12, .12, 1, 1, 1, 1]; B.cdR = B.cdF; } else if (bt.hull || bt.wt && bt.cat === 7) { B.cdF = [.3, .3, 1, 1, 1, 1]; B.cdR = [.4, .4, 1, 1, 1, 1]; }
+  if (bt.ram || bt.keel) { B.cdF = [.12, .12, 1, 1, 1, 1]; B.cdR = B.cdF; } else if (bt.hull || bt.wt && bt.cat === 7 || PLATE[B.mat]) { B.cdF = [.3, .3, 1, 1, 1, 1]; B.cdR = [.4, .4, 1, 1, 1, 1]; }
 });
 const NHO = new WeakMap();
 Sim.prototype.hydro = function (h) {

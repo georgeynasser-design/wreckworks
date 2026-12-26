@@ -61,7 +61,7 @@ function sig(sim, sid) {
     const B = sim.blocks[b]; if (B.dead || B.invisible) continue;
     const bt = B.bt, y = (py[B.n[0]] + py[B.n[7]]) / 2, f = B._sf === undefined ? 1.5 : B._sf;
     if (bt.naval) r.naval = true;
-    if (y > sea + .2) { A += f; Ar += f * (bt.ram_ ? .05 : B.form && SHARP.has(B.fkey) ? .4 : SOFT[B.mat] || 1); if (bt.radar && bt.radar > r.R) { r.R = bt.radar; r.sharp = !!bt.sharp; } if (bt.jam) r.jam = true; }
+    if (y > sea + .2) { A += f; Ar += f * (bt.ram_ || B.mat === 'stealth' ? .05 : B.form && SHARP.has(B.fkey) ? .4 : SOFT[B.mat] || 1); if (bt.radar && bt.radar > r.R) { r.R = bt.radar; r.sharp = !!bt.sharp; } if (bt.jam) r.jam = true; }
     else { U += f; if (bt.anech) Ua += f; if (bt.sonar) { if (bt.tow) r.tow = bt.sonar; else r.son = Math.max(r.son, bt.sonar); r.tb = bt.tow ? b : r.tb; } }
     if (bt.tow && y > sea + .2 && y < sea + 3.5) { r.tow = bt.sonar; r.tb = b; }   // the winch can sit on a low stern: only the cable has to be wet
     if (bt.cloak) r.cloak = true;

@@ -40,7 +40,7 @@ function rebuild(sim, S, C) {
   // the boat's axes come from a few undamaged blocks near its middle
   C.refs = L.filter(b => !BT[sim.blocks[b].t].plane).sort((a, b) => { const A = sim.blocks[a], B = sim.blocks[b]; return Math.abs(A.gi + .5 - x) + Math.abs(A.gj + .5 - y) + Math.abs(A.gk + .5 - z) - Math.abs(B.gi + .5 - x) - Math.abs(B.gj + .5 - y) - Math.abs(B.gk + .5 - z); }).slice(0, 5);
   // a submarine is one long smooth body, not a stack of cubes: the faces that lead and trail as it goes ahead count for little
-  if (bal.length && (pl.length || L.some(b => sim.blocks[b].bt.crush))) for (const b of L) { const B = sim.blocks[b]; if (B._sl || B.aero !== 1) continue; B._sl = true; const k = B.bt.hull || B.bt.wt || B.form || B.bt.eng ? .13 : .3, F = B.cdF, T = B.cdR; B.cdF = [k, k, ...(F ? F.slice(2) : [1, 1, 1, 1])]; B.cdR = [k, k, ...(T ? T.slice(2) : [1, 1, 1, 1])]; }
+  if (bal.length && (pl.length || L.some(b => sim.blocks[b].bt.crush || sim.blocks[b].mat === 'phull'))) for (const b of L) { const B = sim.blocks[b]; if (B._sl || B.aero !== 1) continue; B._sl = true; const k = B.bt.hull || B.bt.wt || B.form || B.bt.eng ? .13 : .3, F = B.cdF, T = B.cdR; B.cdF = [k, k, ...(F ? F.slice(2) : [1, 1, 1, 1])]; B.cdR = [k, k, ...(T ? T.slice(2) : [1, 1, 1, 1])]; }
   C.has = {trim: Naval.has(sim, 'trimctl', S.id), air: L.filter(b => sim.blocks[b].bt.air).length};
 }
 // net lift (kg) at a ballast setting: all the spare buoyancy when empty, neutral at half, E heavy when full. Gentle round neutral.
@@ -231,7 +231,7 @@ function bubbles(sim, C, k) {
 function limOf(B) {
   if (B._cr !== undefined) return B._cr;
   const bt = B.bt; let v = Infinity;
-  if (bt.crush) v = bt.crush; else if (bt.unsink || B.t === 'foam' || B.mat === 'foam') v = 200;
+  if (bt.crush) v = bt.crush; else if (B.mat === 'phull') v = 260; else if (B.mat === 'hull' || B.mat === 'hhull' || B.mat === 'stealth') v = SOFT; else if (bt.unsink || B.t === 'foam' || B.mat === 'foam') v = 200;
   else if (bt.wpn && bt.wt) v = 260;
   else if (bt.wt || (B.vol0 || 0) >= .6) v = SOFT;
   return B._cr = v;
