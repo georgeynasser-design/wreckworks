@@ -26327,12 +26327,12 @@ function plan(s) {
 }
 const shaft = (x, y, z) => { const i = Math.floor(x), k = Math.floor(z), j = Math.floor(y + .1); for (let q = -2; q < 5; q++) { const b = A.map.get(K(i, j + q, k)); if (b !== undefined && A.sim.blocks[b].bt.hatch && DIRS[A.sim.blocks[b].rot | 0][1]) return true; } return false; };
 const roomy = () => A.stand.length >= 2;
-let aliveN = 0;
+let fresh = false;
 function check(s, dt) {
-  if (A.sim !== s) { leave(null); A.sim = s; A.n = -1; A.t = 0; }
+  if (A.sim !== s) { leave(null); A.sim = s; A.n = -1; A.t = 0; fresh = true; }
   if ((A.t -= dt) > 0) return; A.t = A.on ? .25 : .6;
   const L = mine(s); let n = s.player * 1e5; if (L) for (const b of L) if (!s.blocks[b].dead) n++;
-  if (n !== A.n) { const was = roomy(); A.n = n; plan(s); A.refT = 0; if (was !== roomy()) Naval.updateActs(); }
+  if (n !== A.n) { const was = roomy(); A.n = n; plan(s); A.refT = 0; if (was !== roomy() || fresh) Naval.updateActs(); fresh = false; }   // a new run always asks again: the buttons were set before this sim was known
 }
 
 // ---------- the vessel's frame at your place: averaged over the blocks round you, so a soft hull doesn't shake the view ----------
