@@ -1,53 +1,39 @@
-// Upgrades: blasts you can feel. Nearby explosions shake the camera (a few small turns of the view, never a move, so it
-// can't knock the chase camera off), and a red marker round the middle of the screen shows which way a close one came from.
-const W = window.__ww, app = W.app, $ = id => document.getElementById(id);
-let shake = UP.ld('wreckworks3d.shake', true) !== false, trauma = 0, t = 0;
-(function () {
-  const fb = $('upFhudB') || $('upFpsB'); const host = fb ? fb.closest('div').parentElement : null; if (!host) return;
-  const d = document.createElement('div'); d.innerHTML = '<h3>Camera shake</h3><div class="row"><button class="btn" id="upShakeB"></button></div>';
-  host.after(d); const b = $('upShakeB');
-  const sync = () => { b.classList.toggle('on', shake); b.textContent = shake ? 'Shake from blasts: on' : 'Shake from blasts: off'; };
-  b.onclick = () => { shake = !shake; UP.sv('wreckworks3d.shake', shake); sync(); }; sync();
-})();
+// Upgrades: fights you can read. Red marks round the middle of the screen point at whatever just hit you (shots as well as
+// blasts), your own hits tick and kills ring, the edges darken when you're nearly wrecked, and shaking can be turned off.
+const W = window.__ww, app = W.app, X = UP.now, $ = id => document.getElementById(id);
+app.shakeK = UP.ld('wreckworks3d.shake', true) === false ? 0 : 1;
+UP.toggle('Camera shake', 'upShakeB', () => app.shakeK > 0, v => { app.shakeK = v ? 1 : 0; UP.sv('wreckworks3d.shake', v); });
 const css = document.createElement('style');
-css.textContent = '#upDmg { position: absolute; left: 50%; top: 50%; width: 300px; height: 300px; transform: translate(-50%, -50%); pointer-events: none; z-index: 2; }';
+css.textContent = `#upDmg { position: absolute; left: 50%; top: 50%; width: 340px; height: 340px; transform: translate(-50%, -50%); pointer-events: none; z-index: 2; }
+#upLow { position: absolute; inset: 0; pointer-events: none; z-index: 1; opacity: 0; transition: opacity .5s; background: radial-gradient(ellipse at center, transparent 52%, rgba(190,20,10,.5)); }`;
 document.head.appendChild(css);
-const cv = document.createElement('canvas'); cv.id = 'upDmg'; cv.width = cv.height = 520; $('app').appendChild(cv);
-const g = cv.getContext('2d'); const marks = [];   // {a: world bearing (rad), k: strength 0..1, life}
-let cam = null;
-Naval.on('explode', (sim, x, y, z, R, S) => {
-  if (sim !== app.sim || app.mode !== 'run') return;
-  const c = sim.com; if (!c) return;
-  const d = Math.hypot(x - c[0], y - c[1], z - c[2]);
-  const reach = Math.max(18, R * 12);
-  if (d < reach) trauma = Math.min(1, trauma + Math.min(.85, (R * 1.6 + 1) / Math.max(2, d)) * (1 - d / reach) * 1.2);
-  if (d < Math.max(10, R * 5) && d > .5) marks.push({x, z, k: Math.min(1, (R * 2) / d + .25), life: 1.6});
-  while (marks.length > 8) marks.shift();
-});
-Naval.on('camera', (camera, sim, a, dt) => {
-  cam = camera; t += dt;
-  if (shake && trauma > .002) {
-    // smooth noise from a few sines; the amount goes with trauma squared, so small bumps stay small
-    const k = trauma * trauma, n = (f, p) => Math.sin(t * f + p) * .6 + Math.sin(t * f * 2.13 + p * 1.7) * .4;
-    camera.rotateX(n(31, 0) * .045 * k); camera.rotateY(n(27, 2) * .045 * k); camera.rotateZ(n(23, 4) * .06 * k);
+const low = document.createElement('div'); low.id = 'upLow'; $('app').appendChild(low);
+const cv = document.createElement('canvas'); cv.id = 'upDmg'; cv.width = cv.height = 680; cv.hidden = true; $('app').appendChild(cv);
+const g = cv.getContext('2d'), marks = []; let cam = null, simRef = null;
+// one mark per direction: a burst from the same place brightens it instead of piling up
+function mark(x, z, k) { const c = app.sim.com, a = Math.atan2(z - c[2], x - c[0]); for (const m of marks) { if (Math.abs(Math.atan2(Math.sin(m.a - a), Math.cos(m.a - a))) < .35) { m.x = x; m.z = z; m.a = a; m.k = Math.min(1, m.k + k * .5); m.life = 1.5; return; } } marks.push({x, z, a, k: Math.min(1, k), life: 1.5}); if (marks.length > 8) marks.shift(); }
+Naval.on('explode', (s, x, y, z, R) => { if (s !== app.sim || app.mode !== 'run' || !s.com) return; const d = Math.hypot(x - s.com[0], y - s.com[1], z - s.com[2]); if (d < Math.max(9, R * 4) && d > 1) mark(x, z, .3 + R / d); });
+// shots: the hit block's damage carries who fired; point at them, or at the side it struck if nobody's known
+const hurt0 = Sim.prototype.hurt; let hurtT = 0;
+Sim.prototype.hurt = function (b, amt, src) {
+  const r = hurt0.call(this, b, amt, src);
+  if (this === app.sim && src && src.by && src.by !== this.me && amt > .02 && this.time - hurtT > .08) {
+    const B = this.blocks[b]; if (B && B.sid === this.player) { hurtT = this.time; const n = B.n[0]; let x = this.px[n], z = this.pz[n]; const S = src.sid !== undefined ? this.structs[src.sid] : null, p = S && this.targetPos ? this.targetPos(src.sid) : null; if (p) { x = p[0]; z = p[2]; } mark(x, z, .25 + Math.min(.5, amt * .3)); }
   }
-  trauma = Math.max(0, trauma - dt * 1.25);
-});
-Naval.on('view', (view, sim, dt) => {
-  const live = marks.length && app.mode === 'run' && cam;
-  if (!live) { if (cv.style.display !== 'none') { g.clearRect(0, 0, 520, 520); cv.style.display = 'none'; } return; }
-  cv.style.display = '';
-  g.clearRect(0, 0, 520, 520);
-  const dir = new THREE.Vector3(); cam.getWorldDirection(dir); const ch = Math.atan2(dir.z, dir.x);
-  const c = sim.com;
+  return r;
+};
+Naval.on('camera', c => { cam = c; });
+const dir = new THREE.Vector3(); let shownLow = 0;
+Naval.on('view', (view, s, dt) => {
+  if (s !== simRef) { simRef = s; marks.length = 0; }
+  const run = app.mode === 'run' && s && !UP.replay();
+  const h = run && !UP.foot() && X.n0 > 6 ? X.alive / X.n0 : 1, L = h < .45 && X.t > 2 ? Math.min(1, (.45 - h) * 4 + .3) : 0; if (Math.abs(L - shownLow) > .04) { shownLow = L; low.style.opacity = L; }
+  if (!run || !cam || !marks.length) { if (!cv.hidden) cv.hidden = true; return; }
+  cv.hidden = false; g.clearRect(0, 0, 680, 680); cam.getWorldDirection(dir); const ch = Math.atan2(dir.z, dir.x), c = s.com; g.lineCap = 'round';
   for (let i = marks.length - 1; i >= 0; i--) {
-    const m = marks[i]; m.life -= dt; if (m.life <= 0) { marks.splice(i, 1); continue; }
-    // bearing of the blast from you, relative to where the camera looks; 0 = ahead, drawn at the top
-    const b = Math.atan2(m.z - c[2], m.x - c[0]) - ch, al = Math.min(1, m.life / .6) * (.35 + m.k * .65);
-    const a0 = b - Math.PI / 2;
-    g.lineCap = 'round';
-    for (const [wid, col] of [[22, `rgba(255,60,40,${al * .25})`], [9, `rgba(255,80,55,${al})`]]) {
-      g.strokeStyle = col; g.lineWidth = wid; g.beginPath(); g.arc(260, 260, 215, a0 - .32 - m.k * .2, a0 + .32 + m.k * .2); g.stroke();
-    }
+    const m = marks[i]; if ((m.life -= dt) <= 0) { marks.splice(i, 1); continue; }
+    const a = Math.atan2(m.z - c[2], m.x - c[0]) - ch - Math.PI / 2, al = Math.min(1, m.life / .7) * (.4 + m.k * .6), w = .16 + m.k * .16;
+    g.strokeStyle = `rgba(255,50,30,${al * .22})`; g.lineWidth = 34; g.beginPath(); g.arc(340, 340, 300, a - w, a + w); g.stroke(); g.strokeStyle = `rgba(255,86,60,${al})`; g.lineWidth = 9; g.beginPath(); g.arc(340, 340, 300, a - w, a + w); g.stroke();
+    g.save(); g.translate(340 + Math.cos(a) * 322, 340 + Math.sin(a) * 322); g.rotate(a); g.fillStyle = `rgba(255,86,60,${al})`; g.beginPath(); g.moveTo(12, 0); g.lineTo(-6, -11); g.lineTo(-6, 11); g.fill(); g.restore();
   }
 });

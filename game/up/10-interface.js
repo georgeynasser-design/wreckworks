@@ -48,6 +48,7 @@ css.textContent = `
 #upHelp .empty { color: var(--dim); }
 #upFps { position: absolute; right: 12px; bottom: calc(var(--dockH, 200px) + 12px); z-index: 4; pointer-events: none; font: 500 12px var(--f-mono); color: var(--dim); background: rgba(13,17,21,.7); padding: 3px 7px; border-radius: 3px; }
 #upFps.bad { color: var(--danger); } #upFps.meh { color: var(--amber); }
+#upSwitches { display: flex; flex-wrap: wrap; gap: 6px; }
 #upVolW { display: flex; align-items: center; gap: 10px; } #upVolW input { flex: 1; } #upVolW b { font: 500 13px var(--f-mono); min-width: 40px; text-align: right; }
 @media (max-width: 560px) { .upgrid { grid-template-columns: repeat(2, 1fr); } .upcard { min-height: 92px; padding-top: 48px; } .upcard::before { height: 42px; } .uph h2 { font-size: 20px; } }
 `;
@@ -258,6 +259,13 @@ addEventListener('keydown', e => {
   const tick = t => { n++; if (t - t0 > 500) { const f = n * 1000 / (t - t0); n = 0; t0 = t; if (on) { el.textContent = Math.round(f) + ' fps'; el.className = f < 25 ? 'bad' : f < 45 ? 'meh' : ''; } } requestAnimationFrame(tick); };
   requestAnimationFrame(tick); sync();
 })();
+
+// other upgrades add an on/off switch to Settings with this: name, button id, get(), set(v), a note
+UP.toggle = (name, id, get, set, note) => {
+  let box = $('upSwitches'); if (!box) { const h = $('upFpsB'), at = h && h.closest('.row').parentElement; if (!at) return; box = document.createElement('div'); box.innerHTML = '<h3>Extras</h3><div id="upSwitches"></div>'; at.after(box); box = $('upSwitches'); }
+  const b = document.createElement('button'); b.className = 'btn'; b.id = id; if (note) b.title = note; b.setAttribute('role', 'switch'); const sync = () => { const v = !!get(); b.classList.toggle('on', v); b.setAttribute('aria-checked', v); b.textContent = name + (v ? ': on' : ': off'); };
+  b.onclick = () => { set(!get()); sync(); }; box.appendChild(b); sync();
+};
 
 // ---------- first time: the Play menu opens by itself once (and once more for players from before it existed) ----------
 if (+ld('wreckworks3d.hubSeen', 0) < 2 && !navigator.webdriver && !/[?&]nohub\b/.test(location.search)) setTimeout(openHub, 900);

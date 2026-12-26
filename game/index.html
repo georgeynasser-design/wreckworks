@@ -5796,7 +5796,8 @@ class Sim {
     }
     for (let k = 0; k < 18; k++) this.puff(x, y, z, 'smoke', (Math.random() - .5) * R * .7, Math.random() * R * .5, (Math.random() - .5) * R * .7, 1.8 + Math.random() * 1.5, 2 + Math.random() * 1.5);
     this.spark(x, y, z, 30);
-    this.shake = Math.min(1.5, this.shake + .9);
+    // felt by how big it is and how near: a pop across the map doesn't rattle you
+    { const c = this.com, d = c ? Math.hypot(c[0] - x, c[1] - y, c[2] - z) : 0; this.shake = Math.min(1.5, this.shake + 1.1 * Math.min(1, R * 3.2 / Math.max(4, d))); }
     this.events.push({t: 'boom', x, y, z, R});
     if (y < this.water + 2) for (let k = 0; k < 24; k++) this.puff(x, this.water + .2, z, 'splash', (Math.random() - .5) * R, 4 + Math.random() * R, (Math.random() - .5) * R, 1.2, 1.6);
   }
@@ -26231,7 +26232,7 @@ Naval.fleet = {FLEET, DIFF, start, stop, state: () => G, of: fleetOf, make: (sim
     const cp = Math.cos(cam.pitch);
     camPos.set(cam.tx + cam.dist * cp * Math.cos(cam.yaw), cam.ty + cam.dist * Math.sin(cam.pitch), cam.tz + cam.dist * cp * Math.sin(cam.yaw));
     if (app.sim && app.sim.ground) { const gh = app.sim.terrain.h(camPos.x, camPos.z) + .6; if (camPos.y < gh) camPos.y = gh; }
-    const sh = app.sim ? app.sim.shake : 0;
+    const sh = app.sim ? app.sim.shake * (app.shakeK === undefined ? 1 : app.shakeK) : 0;
     if (sh > .02) camPos.add(new THREE.Vector3((Math.random() - .5) * sh, (Math.random() - .5) * sh, (Math.random() - .5) * sh));
     view.camera.position.copy(camPos); tgt.set(cam.tx, cam.ty, cam.tz);
     const s2 = app.sim;
@@ -26341,6 +26342,42 @@ Naval.fleet = {FLEET, DIFF, start, stop, state: () => G, of: fleetOf, make: (sim
 <script>/* upgrades (game/up) */
 const UP = {};
 /*UP:modules*/
+// ---- game/up/05-state.js ----
+try { (function () {
+// Upgrades: what the player's vehicle is doing, worked out once a frame and shared by the flight display, stunts, landings
+// and tyres. Measured from its lowest part, so a tall ship at rest isn't "20 m up" and a car with a spoiler isn't a plane.
+const W = window.__ww, app = W.app;
+const X = UP.now = {sim: null, gap: 0, low: 0, air: false, airT: 0, gndT: 9, flyer: false, wheels: 0, wet: false, n0: 0, alive: 0, t: 0};
+UP.foot = () => typeof Chars !== 'undefined' && !!Chars.on || !!(app.sim && app.sim.structs && app.sim.structs[app.sim.player] && !app.sim.structs[app.sim.player].blocks.length);
+UP.replay = () => typeof Replay !== 'undefined' && !!Replay.on;
+let kindT = 0;
+// flies: a rotor, a balloon, or real thrust with enough wing (or enough push to lift itself)
+function flies(s, L) {
+  let wing = 0, T = 0, m = 0;
+  for (const b of L) {
+    const B = s.blocks[b]; if (B.dead) continue; const bt = B.bt; for (const i of B.n) m += s.nm[i];
+    if (bt.crotor || bt.rotor || bt.balloon) { X.wing = 9; return true; }
+    if (bt.aero || bt.cwing) wing++; if (bt.tjet) T += 2e4;
+  }
+  for (const e of s.engines) if (!s.blocks[e.b].dead && s.blocks[e.b].sid === s.player && !s.blocks[e.b].bt.naval) T += Math.abs(e.T || 0);
+  X.wing = wing; return T > 0 && (wing >= 4 || T > m * 8);
+}
+Naval.on('after', (s, dt) => {
+  if (s !== app.sim || !(dt > 0)) return;
+  const S = s.structs[s.player], L = S ? S.blocks : [];
+  if (X.sim !== s) { Object.assign(X, {sim: s, air: false, airT: 0, gndT: 9, t: 0, n0: L.length}); kindT = 0; }
+  X.t += dt;
+  if ((kindT -= dt) <= 0) { kindT = 1; X.flyer = flies(s, L); X.wheels = 0; for (const w of s.wheels) if (w.sid === s.player && s.nf[w.hubA] & NF_ALIVE) X.wheels++; X.alive = L.reduce((a, b) => a + (s.blocks[b].dead ? 0 : 1), 0); }
+  if (!s.ground || !s.terrain || !s.com) { X.gap = 1e9; X.air = true; X.airT += dt; X.gndT = 0; return; }
+  const py = s.py; let lo = 1e9, at = -1;
+  for (const b of L) { const B = s.blocks[b]; if (B.dead) continue; const n = B.n; for (let q = 0; q < 8; q++) { const y = py[n[q]]; if (y < lo) { lo = y; at = n[q]; } } }
+  for (const w of s.wheels) { if (w.sid !== s.player || !(s.nf[w.hubA] & NF_ALIVE)) continue; for (const i of w.rim) if (py[i] < lo) { lo = py[i]; at = i; } }
+  if (at < 0) return;
+  const sea = s.water > -1e8 ? s.water : -1e9, h1 = s.terrain.h(s.px[at], s.pz[at]), h2 = s.terrain.h(s.com[0], s.com[2]), g = Math.max(h1, h2);
+  X.low = lo; X.wet = sea > g; X.gap = lo - Math.max(g, sea); X.air = X.gap > .55;
+  if (X.air) { X.airT += dt; X.gndT = 0; } else { X.gndT += dt; if (X.gndT > .25) X.airT = 0; }
+});
+})(); } catch (e) { console.error('upgrade 05-state.js:', e); }
 // ---- game/up/10-interface.js ----
 try { (function () {
 // Upgrades: the Play menu (where to go and what to take), a Help panel with topics and search, volume and a frame counter.
@@ -26393,6 +26430,7 @@ css.textContent = `
 #upHelp .empty { color: var(--dim); }
 #upFps { position: absolute; right: 12px; bottom: calc(var(--dockH, 200px) + 12px); z-index: 4; pointer-events: none; font: 500 12px var(--f-mono); color: var(--dim); background: rgba(13,17,21,.7); padding: 3px 7px; border-radius: 3px; }
 #upFps.bad { color: var(--danger); } #upFps.meh { color: var(--amber); }
+#upSwitches { display: flex; flex-wrap: wrap; gap: 6px; }
 #upVolW { display: flex; align-items: center; gap: 10px; } #upVolW input { flex: 1; } #upVolW b { font: 500 13px var(--f-mono); min-width: 40px; text-align: right; }
 @media (max-width: 560px) { .upgrid { grid-template-columns: repeat(2, 1fr); } .upcard { min-height: 92px; padding-top: 48px; } .upcard::before { height: 42px; } .uph h2 { font-size: 20px; } }
 `;
@@ -26604,83 +26642,201 @@ addEventListener('keydown', e => {
   requestAnimationFrame(tick); sync();
 })();
 
+// other upgrades add an on/off switch to Settings with this: name, button id, get(), set(v), a note
+UP.toggle = (name, id, get, set, note) => {
+  let box = $('upSwitches'); if (!box) { const h = $('upFpsB'), at = h && h.closest('.row').parentElement; if (!at) return; box = document.createElement('div'); box.innerHTML = '<h3>Extras</h3><div id="upSwitches"></div>'; at.after(box); box = $('upSwitches'); }
+  const b = document.createElement('button'); b.className = 'btn'; b.id = id; if (note) b.title = note; b.setAttribute('role', 'switch'); const sync = () => { const v = !!get(); b.classList.toggle('on', v); b.setAttribute('aria-checked', v); b.textContent = name + (v ? ': on' : ': off'); };
+  b.onclick = () => { set(!get()); sync(); }; box.appendChild(b); sync();
+};
+
 // ---------- first time: the Play menu opens by itself once (and once more for players from before it existed) ----------
 if (+ld('wreckworks3d.hubSeen', 0) < 2 && !navigator.webdriver && !/[?&]nohub\b/.test(location.search)) setTimeout(openHub, 900);
 })(); } catch (e) { console.error('upgrade 10-interface.js:', e); }
 // ---- game/up/30-driving.js ----
 try { (function () {
-// Upgrades: skid marks and tyre screech. A tyre's lowest rim node is its contact patch; if that patch is on the ground and
-// moving over it, the tyre is sliding (a planted, rolling tyre's contact point is still). That works for every wheel, any build.
-const W = window.__ww, THREE = window.THREE;
-const MAX = 1400;                                  // segments kept; the oldest are written over
-const pos = new Float32Array(MAX * 4 * 3), alp = new Float32Array(MAX * 4), idx = new Uint32Array(MAX * 6);
+// Upgrades: tyres and the driver's dial. Skid marks, smoke or dust, and a screech wherever a tyre slides; steering that eases
+// off as you speed up; and a dial with speed, gear and revs.
+const W = window.__ww, app = W.app, X = UP.now, $ = id => document.getElementById(id);
+// ---------- the ground in each place: [marks r,g,b, darkness, puff type, how much dust] ----------
+const HARD = {city: 1, proving: 1, stunt: 1, flat: 1, world: 1, harbour: 1};
+const SOIL = {arena: [.23, .19, .14], mars: [.3, .13, .07], moon: [.26, .26, .26], titan: [.24, .16, .07], ocean: [.3, .26, .18]};
+// ---------- marks: a ring of quads, the oldest written over; each fades out over its last stretch ----------
+const MAX = 1800, pos = new Float32Array(MAX * 12), colr = new Float32Array(MAX * 16), idx = new Uint32Array(MAX * 6);
 for (let i = 0; i < MAX; i++) { const v = i * 4; idx.set([v, v + 1, v + 2, v + 1, v + 3, v + 2], i * 6); }
 const geo = new THREE.BufferGeometry();
 geo.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
-geo.setAttribute('a', new THREE.BufferAttribute(alp, 1).setUsage(THREE.DynamicDrawUsage));
+geo.setAttribute('c', new THREE.BufferAttribute(colr, 4).setUsage(THREE.DynamicDrawUsage));
 geo.setIndex(new THREE.BufferAttribute(idx, 1)); geo.setDrawRange(0, 0);
-const mat = new THREE.ShaderMaterial({
-  transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
-  vertexShader: 'attribute float a; varying float vA; void main() { vA = a; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: 'varying float vA; void main() { gl_FragColor = vec4(0.05, 0.05, 0.055, vA); }',
-});
+const mat = new THREE.ShaderMaterial({transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+  uniforms: {fogN: {value: 200}, fogF: {value: 900}},
+  vertexShader: 'attribute vec4 c; varying vec4 vC; varying float vD; void main() { vC = c; vec4 p = modelViewMatrix * vec4(position, 1.0); vD = -p.z; gl_Position = projectionMatrix * p; }',
+  fragmentShader: 'uniform float fogN, fogF; varying vec4 vC; varying float vD; void main() { gl_FragColor = vec4(vC.rgb, vC.a * (1.0 - smoothstep(fogN, fogF, vD))); }'});
 const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false; mesh.renderOrder = 1;
-let head = 0, count = 0, simRef = null, scene = null;
-const last = new Map();                            // wheel -> {x, y, z, lx, lz}: the previous patch, while it keeps sliding
+let head = 0, count = 0, simRef = null, scene = null; const last = new Map();
 function clear() { head = 0; count = 0; geo.setDrawRange(0, 0); last.clear(); }
-function seg(a, b, wd, s) {
-  // a strip from a to b, wd wide, flat on the ground (a hair above it)
-  let dx = b.x - a.x, dz = b.z - a.z; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
-  const nx = -dz * wd / 2, nz = dx * wd / 2, o = head * 12;
-  pos.set([a.x + nx, a.y + .03, a.z + nz, a.x - nx, a.y + .03, a.z - nz, b.x + nx, b.y + .03, b.z + nz, b.x - nx, b.y + .03, b.z - nz], o);
-  const al = Math.min(.62, .22 + s * .05); alp.set([al * .9, al * .9, al, al], head * 4);
+function seg(a, b, col, al) {
+  const o = head * 12, q = head * 16;
+  pos.set([a.lx, a.ly, a.lz, a.rx, a.ry, a.rz, b.lx, b.ly, b.lz, b.rx, b.ry, b.rz], o);
+  for (let v = 0; v < 4; v++) { colr[q + v * 4] = col[0]; colr[q + v * 4 + 1] = col[1]; colr[q + v * 4 + 2] = col[2]; colr[q + v * 4 + 3] = v < 2 ? a.al : al; }
   head = (head + 1) % MAX; count = Math.min(MAX, count + 1);
 }
-// tyre screech: band-passed noise whose loudness follows how hard the tyres slide
-let sq = null;
+// ---------- screech ----------
+let sq = null, loud = 0;
 function screech(level, dt) {
-  const S = W.Sound; if (!S || !S.ctx || !S.master || !W.app.sound) return;
+  const S = W.Sound; if (!S || !S.ctx || !S.master || !S.on) return;
   if (!sq) {
-    const c = S.ctx, n = c.sampleRate, buf = c.createBuffer(1, n, n), d = buf.getChannelData(0);
-    for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
-    const src = c.createBufferSource(); src.buffer = buf; src.loop = true;
-    const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1900; bp.Q.value = 7;
-    const bp2 = c.createBiquadFilter(); bp2.type = 'bandpass'; bp2.frequency.value = 3100; bp2.Q.value = 9;
-    const g = c.createGain(); g.gain.value = 0; src.connect(bp); src.connect(bp2); bp.connect(g); bp2.connect(g); g.connect(S.master); src.start();
-    sq = {g, bp, bp2, lv: 0};
+    if (level < .02) return;
+    const c = S.ctx, n = c.sampleRate * 2, buf = c.createBuffer(1, n, c.sampleRate), d = buf.getChannelData(0); for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+    const src = c.createBufferSource(); src.buffer = buf; src.loop = true; const g = c.createGain(); g.gain.value = 0; g.connect(S.master);
+    const f = [980, 1460, 2350].map((hz, k) => { const b = c.createBiquadFilter(); b.type = 'bandpass'; b.frequency.value = hz; b.Q.value = [14, 18, 9][k]; const v = c.createGain(); v.gain.value = [1.1, .9, .4][k]; src.connect(b); b.connect(v); v.connect(g); return [b, hz]; });
+    src.start(); sq = {g, f, lv: 0};
   }
-  sq.lv += (level - sq.lv) * Math.min(1, dt * 9);
-  const t = S.ctx.currentTime;
-  sq.g.gain.setTargetAtTime(Math.min(.32, sq.lv * .34), t, .03);
-  sq.bp.frequency.setTargetAtTime(1700 + sq.lv * 500, t, .05);
+  sq.lv += (level - sq.lv) * Math.min(1, dt * (level > sq.lv ? 14 : 7)); const t = S.ctx.currentTime;
+  sq.g.gain.setTargetAtTime(Math.min(.5, sq.lv * .55), t, .03); for (const [b, hz] of sq.f) b.frequency.setTargetAtTime(hz * (.86 + sq.lv * .3), t, .06);
 }
-Naval.on('view', (view, sim, dt) => {
-  if (!scene || scene !== view.scene) { scene = view.scene; scene.add(mesh); }
-  if (sim !== simRef) { simRef = sim; clear(); }
-  if (!sim || !sim.ground || !sim.terrain || !sim.wheels.length || W.app.mode !== 'run' || !(dt > 0)) { screech(0, .05); return; }
-  const {px, py, pz, vx, vy, vz} = sim; let loud = 0, added = false;
-  for (const w of sim.wheels) {
-    const A = w.hubA, rim = w.rim;
-    if (!rim || !rim.length || !(sim.nf[A] & NF_ALIVE) || (sim.awakeS && !sim.awakeS[sim.ns[A]])) { last.delete(w); continue; }
-    let lo = -1, ly = 1e9; for (let k = 0; k < rim.length; k++) { const i = rim[k]; if (py[i] < ly) { ly = py[i]; lo = i; } }
-    const x = px[lo], z = pz[lo], gy = sim.terrain.h(x, z);
-    const wet = sim.water !== undefined && sim.water !== null && gy < sim.water;
-    const sp = Math.hypot(vx[lo], vz[lo]);
-    if (wet || ly - gy > .16 || sp < 2.6) { last.delete(w); continue; }
-    const cx = (px[A] + px[w.hubB]) / 2, cy = (py[A] + py[w.hubB]) / 2, cz = (pz[A] + pz[w.hubB]) / 2;
-    const R = Math.hypot(px[lo] - cx, py[lo] - cy, pz[lo] - cz) || .4;
-    const p = {x, y: gy, z}, q = last.get(w);
-    if (q) { const d = Math.hypot(x - q.x, z - q.z); if (d > .25 && d < 4) { seg(q, p, Math.max(.18, Math.min(.6, R * .55)), sp); last.set(w, p); added = true; } else if (d >= 4) last.set(w, p); }
-    else last.set(w, p);
-    loud = Math.max(loud, Math.min(1, (sp - 2.6) / 9));
+// ---------- each wheel, once a frame after the physics ----------
+let made = 0;
+Naval.on('after', (s, dt) => {
+  if (s !== app.sim) return; if (s !== simRef) { simRef = s; clear(); }
+  loud = 0; if (!s.ground || !s.terrain || app.mode !== 'run' || !(dt > 0)) return;
+  const {px, py, pz, vx, vy, vz} = s, soil = SOIL[app.scene], snow = s.weather === 'snow', wetR = s.weather === 'rain' || s.weather === 'storm';
+  const col = snow ? [.5, .54, .6] : soil || [.035, .035, .04];
+  for (const w of s.wheels) {
+    const A = w.hubA, B = w.hubB, rim = w.rim;
+    if (!(s.nf[A] & NF_ALIVE) || !s.awakeS[s.ns[A]] || !rim.length) { last.delete(w); continue; }
+    let ax = px[B] - px[A], ay = py[B] - py[A], az = pz[B] - pz[A]; const al = Math.hypot(ax, ay, az) || 1; ax /= al; ay /= al; az /= al;
+    const cx = (px[A] + px[B]) / 2, cy = (py[A] + py[B]) / 2, cz = (pz[A] + pz[B]) / 2, ux = (vx[A] + vx[B]) / 2, uy = (vy[A] + vy[B]) / 2, uz = (vz[A] + vz[B]) / 2;
+    // how fast it spins and how big it is, from the tread
+    let sp = 0, rr = 0, lo = 1e9; for (const i of rim) { const x = px[i] - cx, y = py[i] - cy, z = pz[i] - cz; sp += (y * (vz[i] - uz) - z * (vy[i] - uy)) * ax + (z * (vx[i] - ux) - x * (vz[i] - uz)) * ay + (x * (vy[i] - uy) - y * (vx[i] - ux)) * az; rr += x * x + y * y + z * z; if (py[i] < lo) lo = py[i]; }
+    const om = rr > 0 ? sp / rr : 0, R = Math.sqrt(rr / rim.length), gy = s.terrain.h(cx, cz);
+    if (lo - gy > .14 || Math.abs(ay) > .75 || s.water > gy) { last.delete(w); continue; }
+    // the patch under the axle: how fast rubber moves over ground. A tyre that rolls cleanly has none
+    const dl = Math.hypot(ax * ay, 1 - ay * ay, ay * az) || 1, rx = ax * ay / dl * R, ry = -(1 - ay * ay) / dl * R, rz = az * ay / dl * R;
+    const sx = ux + om * (ay * rz - az * ry), sz = uz + om * (ax * ry - ay * rx), slip = Math.hypot(sx, sz);
+    const X0 = cx + rx, Z0 = cz + rz, hw = Math.min(.45, Math.max(.14, al * .5)), hl = Math.hypot(ax, az) || 1, lx = X0 - ax / hl * hw, lz = Z0 - az / hl * hw, qx = X0 + ax / hl * hw, qz = Z0 + az / hl * hw;
+    const need = soil || snow ? 1.6 : 2.4, on = slip > need, k = Math.min(1, (slip - need) / 8), q = last.get(w);
+    if (!on) { last.delete(w); continue; }
+    const p = {x: X0, z: Z0, lx, ly: s.terrain.h(lx, lz) + .025, lz, rx: qx, ry: s.terrain.h(qx, qz) + .025, rz: qz, al: Math.min(.75, .2 + k * .6) * (wetR ? .35 : 1)};
+    if (!q) last.set(w, Object.assign(p, {al: 0}));
+    else { const d = Math.hypot(p.x - q.x, p.z - q.z); if (d > .22) { if (d < 5) { seg(q, p, col, p.al); made++; } last.set(w, p); } }
+    if (w.sid === s.player && !soil && !snow) loud = Math.max(loud, k * (wetR ? .4 : 1));
+    // smoke from rubber on a hard road; dust, snow or spray thrown behind anywhere else
+    if (Math.random() < dt * (soil || snow ? 14 : 20) * k) {
+      const t = soil || snow || wetR ? 'dust' : 'cloud', v = soil ? .35 : .15;
+      s.puff(X0, gy + .15, Z0, t, sx * -v + (Math.random() - .5), .5 + Math.random() * .9, sz * -v + (Math.random() - .5), .35 + k * .5, .7 + Math.random() * .7);
+    }
   }
-  if (added) {
-    geo.attributes.position.needsUpdate = true; geo.attributes.a.needsUpdate = true; geo.setDrawRange(0, count * 6);
+});
+Naval.on('view', (view, s, dt) => {
+  if (scene !== view.scene) { scene = view.scene; scene.add(mesh); }
+  mesh.visible = app.mode === 'run'; const f = view.scene.fog; if (f) { mat.uniforms.fogN.value = f.near; mat.uniforms.fogF.value = f.far; }
+  if (made) { made = 0; geo.attributes.position.needsUpdate = true; geo.attributes.c.needsUpdate = true; geo.setDrawRange(0, count * 6); }
+  screech(app.paused || UP.replay() ? 0 : loud, dt || .016);
+});
+// ---------- steering help: full lock at a crawl, less and less as you speed up, the way you'd turn a real wheel ----------
+let help = UP.ld('wreckworks3d.steer', true) !== false, st = 0;
+Naval.on('input', (s, a, dt) => {
+  if (!help || UP.foot() || !X.wheels || X.air || !s.vel || s.structs[s.player].foe) { st = s.input.steer; return; }
+  const v = Math.hypot(s.vel[0], s.vel[2]), lim = 1 / (1 + Math.pow(Math.max(0, v - 9) / 16, 1.4)), want = Math.max(-1, Math.min(1, s.input.steer)) * Math.max(.16, lim);
+  const r = dt * (Math.abs(want) < Math.abs(st) ? 6 : 3.2); st += Math.max(-r, Math.min(r, want - st)); s.input.steer = st;
+});
+UP.toggle('Steering help', 'upSteer', () => help, v => { help = v; UP.sv('wreckworks3d.steer', v); }, 'Turns the wheels less at speed, so cars don\'t spin or roll. Off gives full lock at any speed.');
+// ---------- the dial (with a mouse: on touch screens the stick lives in that corner) ----------
+const css = document.createElement('style');
+css.textContent = '#upDial { position: absolute; left: 14px; bottom: 14px; width: 156px; height: 156px; pointer-events: none; z-index: 2; } @media (pointer: coarse), (max-width: 900px), (max-height: 520px) { #upDial { display: none; } }';
+document.head.appendChild(css);
+const cv = document.createElement('canvas'); cv.id = 'upDial'; cv.width = cv.height = 312; cv.hidden = true; $('app').appendChild(cv);
+const g = cv.getContext('2d'); let top = 80, shown = 0, dT = 0, topT = 0;
+let dial = UP.ld('wreckworks3d.dial', true) !== false; UP.toggle('Speed dial', 'upDialB', () => dial, v => { dial = v; UP.sv('wreckworks3d.dial', v); });
+Naval.on('view', (view, s, dt) => {
+  const show = dial && s && s.vel && app.mode === 'run' && !UP.foot() && !UP.replay() && !s.structs[s.player].foe && (X.wheels > 0 || X.wet) && !(X.flyer && X.airT > 1.2) && !($('stick') && $('stick').offsetWidth);
+  if (cv.hidden === !!show) cv.hidden = !show; if (!show || (dT -= dt) > 0) return; dT = .04;
+  const kmh = Math.hypot(s.vel[0], s.vel[1], s.vel[2]) * 3.6, H = s.iceHud; shown += (kmh - shown) * .35;
+  const step = [60, 80, 120, 160, 240, 320, 480, 800, 1600].find(x => shown < x * .92) || 3200; if (step > top) { top = step; topT = 0; } else if (step < top && (topT += .04) > 4) { top = step; topT = 0; } else if (step === top) topT = 0;
+  const a0 = Math.PI * .78, a1 = Math.PI * 2.22, an = f => a0 + (a1 - a0) * Math.max(0, Math.min(1, f));
+  g.clearRect(0, 0, 312, 312); g.save(); g.translate(156, 156); g.lineCap = 'butt';
+  g.fillStyle = 'rgba(10,14,18,.72)'; g.beginPath(); g.arc(0, 0, 150, 0, 7); g.fill(); g.strokeStyle = '#2c3742'; g.lineWidth = 3; g.stroke();
+  g.strokeStyle = '#27313b'; g.lineWidth = 13; g.beginPath(); g.arc(0, 0, 130, a0, a1); g.stroke();
+  g.strokeStyle = '#ffb02e'; g.beginPath(); g.arc(0, 0, 130, a0, an(shown / top)); g.stroke();
+  g.fillStyle = '#93a0ac'; g.font = '500 17px "IBM Plex Mono", monospace'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (let i = 0; i <= 4; i++) { const t = an(i / 4), x = Math.cos(t), y = Math.sin(t); g.strokeStyle = '#c6d0d8'; g.lineWidth = 2.5; g.beginPath(); g.moveTo(x * 122, y * 122); g.lineTo(x * 137, y * 137); g.stroke(); g.fillText(Math.round(top * i / 4), x * 100, y * 100); }
+  if (H && H.red > 0) {   // revs inside, red past the redline
+    const mx = H.red * 1.12, f = H.rpm / mx; g.strokeStyle = '#1e262e'; g.lineWidth = 8; g.beginPath(); g.arc(0, 0, 76, a0, a1); g.stroke(); g.strokeStyle = 'rgba(255,90,67,.55)'; g.beginPath(); g.arc(0, 0, 76, an(H.red / mx), a1); g.stroke();
+    g.strokeStyle = f > H.red / mx ? '#ff5a43' : '#4fd1c5'; g.beginPath(); g.arc(0, 0, 76, a0, an(f)); g.stroke();
   }
-  screech(loud, dt);
+  g.fillStyle = '#fff'; g.font = '500 58px "IBM Plex Mono", monospace'; g.fillText(Math.round(shown), 0, -2); g.fillStyle = '#93a0ac'; g.font = '600 17px "Barlow Condensed", Arial'; g.fillText('KM/H', 0, 36);
+  const gear = H && H.gear !== undefined ? (H.gear < 0 ? 'R' : H.gear === 0 && !H.on ? 'OFF' : 'GEAR ' + H.gear) : s.input.brake ? 'BRAKE' : X.air ? 'AIR' : '';
+  if (gear) { g.fillStyle = gear === 'BRAKE' ? '#ff5a43' : '#ffb02e'; g.font = '700 24px "Barlow Condensed", Arial'; g.fillText(gear, 0, 108); }
+  g.restore();
 });
 UP.skids = () => count;
 })(); } catch (e) { console.error('upgrade 30-driving.js:', e); }
+// ---- game/up/35-stunts.js ----
+try { (function () {
+// Upgrades: stunt scores. Drifts, jumps, flips, loops and rolls are noticed and scored, strung together into combos, and the
+// best combo on each map is kept. A stunt only counts if you come out of it in one piece.
+const W = window.__ww, app = W.app, X = UP.now, $ = id => document.getElementById(id), TAU = Math.PI * 2;
+const css = document.createElement('style');
+css.textContent = `#upStunt { position: absolute; left: 50%; top: 22%; transform: translateX(-50%); z-index: 4; pointer-events: none; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 2px; transition: opacity .3s; text-shadow: 0 2px 8px rgba(0,0,0,.75); }
+#upStunt.off { opacity: 0; } #upStunt b { font: 700 30px var(--f-disp); letter-spacing: .06em; color: var(--amber); } #upStunt span { font: 600 17px var(--f-disp); letter-spacing: .05em; color: #fff; } #upStunt small { font: 500 12px var(--f-mono); color: #d8e1e8; } #upStunt.lost b { color: var(--danger); text-decoration: line-through; }`;
+document.head.appendChild(css);
+const el = document.createElement('div'); el.id = 'upStunt'; el.className = 'off'; el.innerHTML = '<b></b><span></span><small></small>'; $('app').appendChild(el); const [E1, E2, E3] = el.children;
+let on = UP.ld('wreckworks3d.stunts', true) !== false; UP.toggle('Stunt scores', 'upStuntB', () => on, v => { on = v; UP.sv('wreckworks3d.stunts', v); if (!v) el.classList.add('off'); });
+const best = UP.ld('wreckworks3d.stuntBest', {}) || {};
+let c = null, sim = null, dr = 0, drT = 0, off = null, rot = [0, 0, 0], live = '', hide = 0;
+const pts = n => Math.round(n).toLocaleString('en-AU');
+const total = () => { if (!c) return 0; let s = 0; for (const x of c.list) s += x.p; return s * Math.min(8, c.list.length); };
+function add(n, p) { if (!c) c = {list: [], t: 0}; const same = c.list.find(x => x.n === n); c.list.push({n, p: same ? p * .6 : p}); c.t = 2.6; draw(); }
+function draw() {
+  const L = c ? c.list : []; if (!L.length && !live) return; el.classList.remove('off', 'lost');
+  E1.textContent = pts(total() + 0) + (L.length > 1 ? '  ×' + Math.min(8, L.length) : ''); E1.hidden = !L.length;
+  E2.textContent = live || L.slice(-3).map(x => x.n).join(' + '); E3.textContent = best[app.scene] ? 'Best here ' + pts(best[app.scene]) : ''; hide = 1.4;
+}
+function bank() {
+  const t = total(); if (!c) return; const L = c.list; c = null; if (!L.length) return;
+  const nb = t > (best[app.scene] || 0); if (nb) { best[app.scene] = Math.round(t); UP.sv('wreckworks3d.stuntBest', best); }
+  E1.hidden = false; E1.textContent = '+' + pts(t); E2.textContent = L.slice(-4).map(x => x.n).join(' + '); E3.textContent = nb ? 'New best here' : ''; hide = 2; if (W.Sound.beep) { W.Sound.beep(660, .08); setTimeout(() => W.Sound.beep(nb ? 990 : 880, .14), 90); }
+}
+function lose() { if (!c || !c.list.length) { c = null; return; } c = null; el.classList.add('lost'); E2.textContent = 'Wrecked it'; hide = 1.6; }
+Naval.on('after', (s, dt) => {
+  if (s !== app.sim) return;
+  if (s !== sim) { sim = s; c = null; dr = 0; off = null; rot = [0, 0, 0]; live = ''; el.classList.add('off'); }
+  if (!on || app.mode !== 'run' || UP.foot() || UP.replay() || !s.frame || !s.vel || X.t < 1.5) return;
+  const f = s.frame, v = s.vel, sp = Math.hypot(v[0], v[2]), dead0 = X.dead || 0, om = s.omega || [0, 0, 0];
+  live = '';
+  // drifting: going one way, pointing another, wheels down
+  if (X.wheels >= 3 && !X.air && sp > 7 && f[4] > .7 && s.ground) {
+    const fl = Math.hypot(f[0], f[2]) || 1, a = Math.acos(Math.max(-1, Math.min(1, (f[0] * v[0] + f[2] * v[2]) / fl / sp))) * 180 / Math.PI;
+    if (a > 14 && a < 130) { dr += a * sp * dt * .32; drT = .45; } else drT -= dt;
+  } else drT -= dt * 2;
+  if (dr > 40) live = 'Drift ' + pts(dr);
+  if (drT <= 0 && dr > 0) { if (dr > 60) add(dr > 1500 ? 'Monster drift' : dr > 600 ? 'Long drift' : 'Drift', dr); dr = 0; live = ''; }
+  // in the air: turns add up; a car's jump is scored when it lands on its wheels, a plane's figures as it completes them
+  if (X.air) {
+    if (!off) { off = {x: s.com[0], z: s.com[2], y: s.com[1], top: s.com[1], n: X.alive}; rot = [0, 0, 0]; }
+    off.top = Math.max(off.top, s.com[1]); for (let k = 0; k < 3; k++) rot[k] += om[k] * dt;
+    if (X.flyer && X.airT > 3) {
+      if (Math.abs(rot[0]) > TAU * .97) { add('Barrel roll', 250); rot[0] = 0; } if (Math.abs(rot[2]) > TAU * .97) { add('Loop', 600); rot[2] = 0; }
+      if (Math.abs(om[0]) < .25) rot[0] *= Math.exp(-dt * 1.2); if (Math.abs(om[2]) < .12) rot[2] *= Math.exp(-dt * .8);
+      if (X.gap < 8 && X.gap > 1 && sp > 55 && s.ground) { off.lp = (off.lp || 0) + dt; live = 'Low pass ' + off.lp.toFixed(1) + ' s'; } else if (off.lp > 1.2) { add('Low pass', off.lp * 120); off.lp = 0; } else off.lp = 0;
+    } else if (X.airT > .7 && X.wheels) live = 'Air ' + X.airT.toFixed(1) + ' s';
+    if (X.airT > .3) off.t = X.airT;
+  } else if (off && X.gndT > .3) {
+    const d = Math.hypot(s.com[0] - off.x, s.com[2] - off.z), ok = f[4] > .4, o = off; off = null; live = '';
+    if (!X.flyer && X.wheels && o.t > .7) {
+      if (!ok) lose(); else {
+        const fl = Math.round(Math.abs(rot[2]) / TAU), rl = Math.round(Math.abs(rot[0]) / TAU), sn = Math.floor(Math.abs(rot[1]) / Math.PI + .15);
+        if (fl) add((fl > 1 ? fl + ' × ' : '') + (rot[2] > 0 ? 'Backflip' : 'Front flip'), 800 * fl * fl); if (rl) add((rl > 1 ? rl + ' × ' : '') + 'Barrel roll', 700 * rl * rl); if (sn) add('Spin ' + sn * 180, 200 * sn);
+        add(o.t > 3 ? 'Huge air' : o.t > 1.6 ? 'Big air' : 'Jump', o.t * 100 + d * 4);
+      }
+    }
+  }
+  if (live) draw();
+  if (c && !live) { if ((c.t -= dt) <= 0) bank(); }
+  if (!c && !live && (hide -= dt) <= 0) el.classList.add('off');
+});
+UP.stunt = () => ({c, dr, best});
+})(); } catch (e) { console.error('upgrade 35-stunts.js:', e); }
 // ---- game/up/40-flight.js ----
 try { (function () {
 // Upgrades: a flight HUD for anything with wings, rotors or jets: attitude and pitch ladder, flight path marker, airspeed,
@@ -26692,20 +26848,34 @@ css.textContent = `#upFhud { position: absolute; left: 50%; top: 50%; transform:
 document.head.appendChild(css);
 const cv = document.createElement('canvas'); cv.id = 'upFhud'; cv.hidden = true; $('app').appendChild(cv);
 const g = cv.getContext('2d');
-let on = UP.ld('wreckworks3d.fhud', true) !== false, flyer = false, flyT = 0, simRef = null, beepT = 0;
-// the setting
-(function () {
-  const fb = $('upFpsB'); const host = fb ? fb.closest('div').parentElement : null; if (!host) return;
-  const d = document.createElement('div'); d.innerHTML = '<h3>Flight HUD</h3><div class="row"><button class="btn" id="upFhudB"></button></div>';
-  host.after(d); const b = $('upFhudB');
-  const sync = () => { b.classList.toggle('on', on); b.textContent = on ? 'Flight HUD: on' : 'Flight HUD: off'; };
-  b.onclick = () => { on = !on; UP.sv('wreckworks3d.fhud', on); sync(); }; sync();
-})();
-// is the player's build something that flies? (wings, rotors, jets, rockets or balloons) — checked now and then, builds change
-function flies(sim) {
-  for (const B of sim.blocks) { if (B.dead || B.sid !== sim.player) continue; const bt = B.bt || {}; if (bt.aero || bt.rotor || bt.crotor || bt.tjet || bt.jet || bt.cwing || bt.wing || (bt.eng && bt.T && bt.dir)) return true; }
-  return false;
-}
+const X = UP.now;
+let on = UP.ld('wreckworks3d.fhud', true) !== false, vis = 0, beepT = 0;
+UP.toggle('Flight display', 'upFhudB', () => on, v => { on = v; UP.sv('wreckworks3d.fhud', v); });
+// ---------- easy flying: the stick sets a bank and a climb instead of turning the controls directly; let go and it levels out ----------
+let easy = UP.ld('wreckworks3d.easyfly', false) === true, thI = 0, easyS = null;
+const cl = (v, a, b) => v < a ? a : v > b ? b : v;
+const rotor = s => s.blocks.some(B => !B.dead && B.sid === s.player && (B.bt.crotor || B.bt.rotor));
+let rot = false, rotT = 0, hinted = false;
+Naval.on('input', (s, a, dt) => {
+  if (s !== easyS) { easyS = s; thI = 0; rotT = 0; }
+  if (!hinted && !easy && X.flyer && X.wing >= 4 && X.airT > 3 && X.gap > 8) { hinted = true; if (UP.ld('wreckworks3d.easyfly', null) === null) UP.toast('Hard to fly? Press = for easy flying: let go of the stick and it levels out'); }
+  if (!easy || !X.flyer || X.wing < 4 || X.airT < .8 || !s.frame || !s.ground || UP.foot() || s.rho === 0) { thI = 0; return; }
+  if ((rotT -= dt) <= 0) { rotT = 2; rot = rotor(s); }
+  const I = s.input, f = s.frame, v = s.vel, om = s.omega || [0, 0, 0], sp = Math.hypot(v[0], v[1], v[2]);
+  const side = cl(I.roll, -1, 1), fwd = cl(I.stickP === undefined ? I.pitch + a.trim : I.stickP, -1, 1);
+  const phi = Math.atan2(-f[7], f[4]), th = Math.asin(cl(f[1], -1, 1));
+  let want;
+  if (rot) want = -fwd * .3;   // a helicopter tilts the way it should go
+  else {
+    const climb = -fwd * Math.max(6, sp * .32), low = sp < 16 ? .12 : 0, e = cl((climb - v[1]) / Math.max(sp, 14), -.6, .6);
+    thI = cl(thI + e * dt * .9, -.5, .45); want = cl(thI + e * .8, -.6, .5) - low;
+  }
+  I.roll = cl((side * (rot ? .3 : .85) - phi) * 1.5 - om[0] * .55, -1, 1);
+  I.pitch = cl(-((want - th) * 2.4 - om[2] * .9), -1, 1) - (rot ? 0 : a.trim * .5);
+  if (!rot && Math.abs(phi) > .12 && !I.yaw) I.yaw = cl(phi * .25, -.3, .3);   // a little rudder into the turn
+});
+Naval.action({id: 'easyfly', label: 'Easy flying', key: 'Equal', cap: '=', when: s => X.flyer && X.wing >= 4 && s.ground && s.rho > 0, on: () => easy, press: () => { easy = !easy; UP.sv('wreckworks3d.easyfly', easy); UP.toast(easy ? 'Easy flying on: the stick sets your bank and climb, let go to level out' : 'Easy flying off: you have the controls'); }});
+UP.help('Flying', '<b>=</b> (or the Easy flying button) turns on easy flying: the stick sets how far you bank and how fast you climb, and letting go levels you out. In the flight display the green circle is where you\'re really going: keep it above the horizon line to climb. <b>STALL</b> means push the nose down and add throttle; <b>PULL UP</b> means the ground is a few seconds away. Every landing gets a score, best with a gentle, level touch.');
 function beep(f, len) {
   const S = W.Sound; if (!S || !S.ctx || !S.master || !app.sound) return;
   const c = S.ctx, o = c.createOscillator(), gn = c.createGain(), t = c.currentTime;
@@ -26715,17 +26885,12 @@ function beep(f, len) {
 const MONO = getComputedStyle(document.documentElement).getPropertyValue('--f-mono') || 'monospace', DISP = getComputedStyle(document.documentElement).getPropertyValue('--f-disp') || 'sans-serif';
 const AMB = '#ffb02e', GRN = '#7dffb0', RED = '#ff5a43';
 Naval.on('view', (view, sim, dt) => {
-  if (sim !== simRef) { simRef = sim; flyT = 0; }
-  if (sim && (flyT -= dt) <= 0) { flyT = 2; flyer = flies(sim); }
-  const fr = sim && sim.frame, v = sim && sim.vel;
-  const onFoot = typeof Chars !== 'undefined' && Chars.on;
-  let show = on && flyer && fr && v && app.mode === 'run' && !onFoot && !(sim.rho === 0 && !sim.ground);
-  let agl = null;
-  if (show && sim.ground && sim.terrain) agl = sim.com[1] - Math.max(sim.terrain.h(sim.com[0], sim.com[2]), sim.water > -1e9 ? sim.water : -1e9);
-  const sp = v ? Math.hypot(v[0], v[1], v[2]) : 0;
-  if (show && agl !== null && agl < 2.5 && sp < 14) show = false;   // parked or taxiing
-  if (cv.hidden === !!show) cv.hidden = !show;
-  if (!show) return;
+  const fr = sim && sim.frame, v = sim && sim.vel, sp = v ? Math.hypot(v[0], v[1], v[2]) : 0;
+  // flying machines only, in the air or running up for take-off; it stays a moment after touchdown
+  const want = on && X.flyer && fr && v && app.mode === 'run' && !UP.foot() && !UP.replay() && (sim.ground ? X.airT > .8 && X.gap > 1.2 || sp > 18 : false);
+  vis = want ? 1.2 : vis - dt; const show = vis > 0 && app.mode === 'run' && fr && v && on && !UP.foot() && !UP.replay();
+  if (cv.hidden === !!show) cv.hidden = !show; if (!show) return;
+  const agl = sim.ground ? Math.max(0, X.gap) : null;
   // sizes
   const r = cv.getBoundingClientRect(), dpr = Math.min(2, devicePixelRatio || 1), Wd = Math.round(r.width * dpr), Ht = Math.round(r.height * dpr);
   if (cv.width !== Wd || cv.height !== Ht) { cv.width = Wd; cv.height = Ht; }
@@ -26770,8 +26935,8 @@ Naval.on('view', (view, sim, dt) => {
     g.fillStyle = col; g.font = '600 15px ' + MONO; g.fillText(txt, al === 'left' ? x + 7 : x - 7, y + 1);
     g.font = '500 10px ' + MONO; g.fillStyle = 'rgba(220,235,240,.85)'; g.fillText(sub, al === 'left' ? x + 2 : x - 2, y + 24);
   };
-  const stall = (agl === null || agl > 3) && sp > 6 && aoa * deg > 15;
-  const tti = agl !== null && v[1] < -4 ? agl / -v[1] : 99, pull = tti < 5 && (sp > 30 || v[1] < -14) && agl < 600;
+  const stall = sim.rho > .05 && !rot && X.airT > 1 && agl > 3 && sp > 6 && vf > 0 && aoa * deg > 15;
+  const tti = agl !== null && v[1] < -4 ? agl / -v[1] : 99, pull = tti < 5 && (sp > 30 || v[1] < -14) && agl < 600 && agl > 2 && -v[1] > sp * .12;
   box(8, cy, Math.round(sp * 3.6) + '', 'KM/H', stall ? RED : GRN, 'left');
   box(w - 8, cy, agl === null ? '—' : agl >= 10000 ? (agl / 1000).toFixed(1) + 'k' : Math.round(agl) + '', 'M ABOVE GROUND', pull ? RED : GRN, 'right');
   g.textAlign = 'right'; g.fillStyle = v[1] < -15 ? AMB : GRN; g.font = '600 12px ' + MONO;
@@ -26788,57 +26953,43 @@ Naval.on('view', (view, sim, dt) => {
 })(); } catch (e) { console.error('upgrade 40-flight.js:', e); }
 // ---- game/up/50-combat.js ----
 try { (function () {
-// Upgrades: blasts you can feel. Nearby explosions shake the camera (a few small turns of the view, never a move, so it
-// can't knock the chase camera off), and a red marker round the middle of the screen shows which way a close one came from.
-const W = window.__ww, app = W.app, $ = id => document.getElementById(id);
-let shake = UP.ld('wreckworks3d.shake', true) !== false, trauma = 0, t = 0;
-(function () {
-  const fb = $('upFhudB') || $('upFpsB'); const host = fb ? fb.closest('div').parentElement : null; if (!host) return;
-  const d = document.createElement('div'); d.innerHTML = '<h3>Camera shake</h3><div class="row"><button class="btn" id="upShakeB"></button></div>';
-  host.after(d); const b = $('upShakeB');
-  const sync = () => { b.classList.toggle('on', shake); b.textContent = shake ? 'Shake from blasts: on' : 'Shake from blasts: off'; };
-  b.onclick = () => { shake = !shake; UP.sv('wreckworks3d.shake', shake); sync(); }; sync();
-})();
+// Upgrades: fights you can read. Red marks round the middle of the screen point at whatever just hit you (shots as well as
+// blasts), your own hits tick and kills ring, the edges darken when you're nearly wrecked, and shaking can be turned off.
+const W = window.__ww, app = W.app, X = UP.now, $ = id => document.getElementById(id);
+app.shakeK = UP.ld('wreckworks3d.shake', true) === false ? 0 : 1;
+UP.toggle('Camera shake', 'upShakeB', () => app.shakeK > 0, v => { app.shakeK = v ? 1 : 0; UP.sv('wreckworks3d.shake', v); });
 const css = document.createElement('style');
-css.textContent = '#upDmg { position: absolute; left: 50%; top: 50%; width: 300px; height: 300px; transform: translate(-50%, -50%); pointer-events: none; z-index: 2; }';
+css.textContent = `#upDmg { position: absolute; left: 50%; top: 50%; width: 340px; height: 340px; transform: translate(-50%, -50%); pointer-events: none; z-index: 2; }
+#upLow { position: absolute; inset: 0; pointer-events: none; z-index: 1; opacity: 0; transition: opacity .5s; background: radial-gradient(ellipse at center, transparent 52%, rgba(190,20,10,.5)); }`;
 document.head.appendChild(css);
-const cv = document.createElement('canvas'); cv.id = 'upDmg'; cv.width = cv.height = 520; $('app').appendChild(cv);
-const g = cv.getContext('2d'); const marks = [];   // {a: world bearing (rad), k: strength 0..1, life}
-let cam = null;
-Naval.on('explode', (sim, x, y, z, R, S) => {
-  if (sim !== app.sim || app.mode !== 'run') return;
-  const c = sim.com; if (!c) return;
-  const d = Math.hypot(x - c[0], y - c[1], z - c[2]);
-  const reach = Math.max(18, R * 12);
-  if (d < reach) trauma = Math.min(1, trauma + Math.min(.85, (R * 1.6 + 1) / Math.max(2, d)) * (1 - d / reach) * 1.2);
-  if (d < Math.max(10, R * 5) && d > .5) marks.push({x, z, k: Math.min(1, (R * 2) / d + .25), life: 1.6});
-  while (marks.length > 8) marks.shift();
-});
-Naval.on('camera', (camera, sim, a, dt) => {
-  cam = camera; t += dt;
-  if (shake && trauma > .002) {
-    // smooth noise from a few sines; the amount goes with trauma squared, so small bumps stay small
-    const k = trauma * trauma, n = (f, p) => Math.sin(t * f + p) * .6 + Math.sin(t * f * 2.13 + p * 1.7) * .4;
-    camera.rotateX(n(31, 0) * .045 * k); camera.rotateY(n(27, 2) * .045 * k); camera.rotateZ(n(23, 4) * .06 * k);
+const low = document.createElement('div'); low.id = 'upLow'; $('app').appendChild(low);
+const cv = document.createElement('canvas'); cv.id = 'upDmg'; cv.width = cv.height = 680; cv.hidden = true; $('app').appendChild(cv);
+const g = cv.getContext('2d'), marks = []; let cam = null, simRef = null;
+// one mark per direction: a burst from the same place brightens it instead of piling up
+function mark(x, z, k) { const c = app.sim.com, a = Math.atan2(z - c[2], x - c[0]); for (const m of marks) { if (Math.abs(Math.atan2(Math.sin(m.a - a), Math.cos(m.a - a))) < .35) { m.x = x; m.z = z; m.a = a; m.k = Math.min(1, m.k + k * .5); m.life = 1.5; return; } } marks.push({x, z, a, k: Math.min(1, k), life: 1.5}); if (marks.length > 8) marks.shift(); }
+Naval.on('explode', (s, x, y, z, R) => { if (s !== app.sim || app.mode !== 'run' || !s.com) return; const d = Math.hypot(x - s.com[0], y - s.com[1], z - s.com[2]); if (d < Math.max(9, R * 4) && d > 1) mark(x, z, .3 + R / d); });
+// shots: the hit block's damage carries who fired; point at them, or at the side it struck if nobody's known
+const hurt0 = Sim.prototype.hurt; let hurtT = 0;
+Sim.prototype.hurt = function (b, amt, src) {
+  const r = hurt0.call(this, b, amt, src);
+  if (this === app.sim && src && src.by && src.by !== this.me && amt > .02 && this.time - hurtT > .08) {
+    const B = this.blocks[b]; if (B && B.sid === this.player) { hurtT = this.time; const n = B.n[0]; let x = this.px[n], z = this.pz[n]; const S = src.sid !== undefined ? this.structs[src.sid] : null, p = S && this.targetPos ? this.targetPos(src.sid) : null; if (p) { x = p[0]; z = p[2]; } mark(x, z, .25 + Math.min(.5, amt * .3)); }
   }
-  trauma = Math.max(0, trauma - dt * 1.25);
-});
-Naval.on('view', (view, sim, dt) => {
-  const live = marks.length && app.mode === 'run' && cam;
-  if (!live) { if (cv.style.display !== 'none') { g.clearRect(0, 0, 520, 520); cv.style.display = 'none'; } return; }
-  cv.style.display = '';
-  g.clearRect(0, 0, 520, 520);
-  const dir = new THREE.Vector3(); cam.getWorldDirection(dir); const ch = Math.atan2(dir.z, dir.x);
-  const c = sim.com;
+  return r;
+};
+Naval.on('camera', c => { cam = c; });
+const dir = new THREE.Vector3(); let shownLow = 0;
+Naval.on('view', (view, s, dt) => {
+  if (s !== simRef) { simRef = s; marks.length = 0; }
+  const run = app.mode === 'run' && s && !UP.replay();
+  const h = run && !UP.foot() && X.n0 > 6 ? X.alive / X.n0 : 1, L = h < .45 && X.t > 2 ? Math.min(1, (.45 - h) * 4 + .3) : 0; if (Math.abs(L - shownLow) > .04) { shownLow = L; low.style.opacity = L; }
+  if (!run || !cam || !marks.length) { if (!cv.hidden) cv.hidden = true; return; }
+  cv.hidden = false; g.clearRect(0, 0, 680, 680); cam.getWorldDirection(dir); const ch = Math.atan2(dir.z, dir.x), c = s.com; g.lineCap = 'round';
   for (let i = marks.length - 1; i >= 0; i--) {
-    const m = marks[i]; m.life -= dt; if (m.life <= 0) { marks.splice(i, 1); continue; }
-    // bearing of the blast from you, relative to where the camera looks; 0 = ahead, drawn at the top
-    const b = Math.atan2(m.z - c[2], m.x - c[0]) - ch, al = Math.min(1, m.life / .6) * (.35 + m.k * .65);
-    const a0 = b - Math.PI / 2;
-    g.lineCap = 'round';
-    for (const [wid, col] of [[22, `rgba(255,60,40,${al * .25})`], [9, `rgba(255,80,55,${al})`]]) {
-      g.strokeStyle = col; g.lineWidth = wid; g.beginPath(); g.arc(260, 260, 215, a0 - .32 - m.k * .2, a0 + .32 + m.k * .2); g.stroke();
-    }
+    const m = marks[i]; if ((m.life -= dt) <= 0) { marks.splice(i, 1); continue; }
+    const a = Math.atan2(m.z - c[2], m.x - c[0]) - ch - Math.PI / 2, al = Math.min(1, m.life / .7) * (.4 + m.k * .6), w = .16 + m.k * .16;
+    g.strokeStyle = `rgba(255,50,30,${al * .22})`; g.lineWidth = 34; g.beginPath(); g.arc(340, 340, 300, a - w, a + w); g.stroke(); g.strokeStyle = `rgba(255,86,60,${al})`; g.lineWidth = 9; g.beginPath(); g.arc(340, 340, 300, a - w, a + w); g.stroke();
+    g.save(); g.translate(340 + Math.cos(a) * 322, 340 + Math.sin(a) * 322); g.rotate(a); g.fillStyle = `rgba(255,86,60,${al})`; g.beginPath(); g.moveTo(12, 0); g.lineTo(-6, -11); g.lineTo(-6, 11); g.fill(); g.restore();
   }
 });
 })(); } catch (e) { console.error('upgrade 50-combat.js:', e); }
@@ -26900,47 +27051,32 @@ UP.photo = {enter, exit, shoot};
 })(); } catch (e) { console.error('upgrade 60-photo.js:', e); }
 // ---- game/up/70-landing.js ----
 try { (function () {
-// Upgrades: a score for every touchdown, for planes, helicopters, rockets and landers on any world. Comes down gently and
-// level and it's a butter landing; too fast and it's a crash landing. The best on each world is kept.
-const W = window.__ww, app = W.app, $ = id => document.getElementById(id);
+// Upgrades: a score for every landing, for anything that flies, on any world: how gently, how level, and whether it all stayed on.
+const W = window.__ww, app = W.app, X = UP.now, $ = id => document.getElementById(id);
 const css = document.createElement('style');
-css.textContent = `#upLand { position: absolute; left: 50%; top: 150px; transform: translate(-50%, -6px); z-index: 5; pointer-events: none; text-align: center; opacity: 0; transition: opacity .35s, transform .35s; }
-#upLand.on { opacity: 1; transform: translate(-50%, 0); }
-#upLand b { display: block; font: 700 30px var(--f-disp); letter-spacing: .1em; text-transform: uppercase; text-shadow: 0 2px 8px rgba(0,0,0,.7); }
-#upLand small { display: inline-block; margin-top: 4px; font: 500 12px var(--f-mono); color: #dfe7ee; background: rgba(13,17,21,.7); padding: 3px 8px; border-radius: 3px; }`;
+css.textContent = `#upLand { position: absolute; left: 50%; top: 150px; transform: translate(-50%, -6px); z-index: 5; pointer-events: none; text-align: center; opacity: 0; transition: opacity .35s, transform .35s; } #upLand.on { opacity: 1; transform: translate(-50%, 0); }
+#upLand b { display: block; font: 700 32px var(--f-disp); letter-spacing: .08em; text-transform: uppercase; text-shadow: 0 2px 8px rgba(0,0,0,.7); } #upLand small { display: inline-block; margin-top: 4px; font: 500 12px var(--f-mono); color: #dfe7ee; background: rgba(13,17,21,.7); padding: 3px 8px; border-radius: 3px; }`;
 document.head.appendChild(css);
 const el = document.createElement('div'); el.id = 'upLand'; el.innerHTML = '<b></b><small></small>'; $('app').appendChild(el);
-const RATE = [[1.6, 'Butter landing', '#7dffb0', 100], [3.2, 'Smooth landing', '#7dffb0', 80], [5.5, 'Good landing', '#ffd23f', 60], [9, 'Hard landing', '#ffb02e', 35], [1e9, 'Crash landing', '#ff5a43', 0]];
-let simRef = null, air = 0, hist = [], hideT = 0, cool = 0;
-const best = UP.ld('wreckworks3d.landBest', {}) || {};
-Naval.on('after', (sim, dt) => {
-  if (sim !== app.sim) return;
-  if (sim !== simRef) { simRef = sim; air = 0; hist = []; cool = 2; }
-  if (cool > 0) { cool -= dt; return; }
-  const onFoot = typeof Chars !== 'undefined' && Chars.on;
-  if (app.mode !== 'run' || onFoot || !sim.ground || !sim.terrain || !sim.vel || (typeof Replay !== 'undefined' && Replay.on)) { air = 0; return; }
-  const c = sim.com, v = sim.vel, gh = sim.terrain.h(c[0], c[2]), wl = sim.water > -1e9 ? sim.water : -1e9, agl = c[1] - Math.max(gh, wl);
-  hist.push([v[1], Math.hypot(v[0], v[2])]); if (hist.length > 30) hist.shift();
-  if (agl > 7) { air += dt; return; }
-  if (agl >= 2.2) { if (air) air += dt; return; }   // on the way down: keep counting
-  // touched down after a real flight (8 s up, more than 7 m above the ground)
-  if (air > 8 && agl < 2.2) {
-    let vy = 0, vh = 0; for (const [a, b] of hist) { vy = Math.max(vy, -a); vh = Math.max(vh, b); }
-    const lvl = sim.frame ? sim.frame[4] : 1;   // up axis' height: 1 is level
-    let r = RATE.findIndex(x => vy < x[0]); if (lvl < .7 && r < 3) r = 3; if (lvl < .2) r = 4;
-    const [, name, col, pts0] = RATE[r], wet = wl > gh && c[1] - wl < 2.2;
-    const pts = Math.max(0, Math.round(pts0 - (vh > 70 ? (vh - 70) * .5 : 0)));
-    const key = app.scene, prev = best[key] || 0, isBest = pts > prev && pts > 0;
-    if (isBest) { best[key] = pts; UP.sv('wreckworks3d.landBest', best); }
-    el.querySelector('b').textContent = (wet ? name.replace('landing', 'splashdown') : name);
-    el.querySelector('b').style.color = col;
-    el.querySelector('small').textContent = `${vy.toFixed(1)} m/s down · ${Math.round(vh * 3.6)} km/h along · ${pts} points${isBest ? ' · best here!' : prev ? ' · best ' + prev : ''}`;
-    el.classList.add('on'); clearTimeout(hideT); hideT = setTimeout(() => el.classList.remove('on'), 4200);
-    const S = W.Sound; if (S && S.ctx && S.master && app.sound && r < 3) {
-      const t = S.ctx.currentTime; [523, 659, 784].slice(0, 3 - Math.min(2, r)).forEach((f, i) => { const o = S.ctx.createOscillator(), g = S.ctx.createGain(); o.type = 'triangle'; o.frequency.value = f; g.gain.setValueAtTime(0, t + i * .09); g.gain.linearRampToValueAtTime(.07, t + i * .09 + .01); g.gain.linearRampToValueAtTime(0, t + i * .09 + .25); o.connect(g); g.connect(S.master); o.start(t + i * .09); o.stop(t + i * .09 + .3); });
-    }
-  }
-  air = 0;
+const RATE = [[1.2, 'Butter', '#7dffb0'], [2.6, 'Smooth', '#7dffb0'], [4.5, 'Good', '#ffd23f'], [8, 'Hard', '#ffb02e'], [1e9, 'Crash', '#ff5a43']];
+const best = UP.ld('wreckworks3d.landBest', {}) || {}; let simRef = null, top = 0, up = 0, fall = [], hit = null, hideT = 0;
+Naval.on('after', (s, dt) => {
+  if (s !== app.sim) return; if (s !== simRef) { simRef = s; top = up = 0; fall = []; hit = null; }
+  if (app.mode !== 'run' || UP.foot() || UP.replay() || !s.ground || !X.flyer || !s.frame) { up = 0; hit = null; return; }
+  const v = s.vel, f = s.frame;
+  if (X.air) { up += dt; top = Math.max(top, X.gap); fall.push(-v[1]); if (fall.length > 14) fall.shift(); }
+  // the moment it touches after a real flight; judged a second and a half later, so parts that fall off count
+  if (!X.air && up > 5 && top > 8 && !hit) hit = {t: 1.5, vy: Math.max(0, ...fall), vh: Math.hypot(v[0], v[2]), n: X.alive, wet: X.wet, lvl: Math.max(f[4], f[1]), side: s.time};
+  if (!X.air) { up = 0; top = 0; fall.length = 0; }
+  if (!hit || (hit.t -= dt) > 0) return;
+  const h = hit; hit = null; let alive = 0; for (const b of s.structs[s.player].blocks) if (!s.blocks[b].dead) alive++;
+  const lost = Math.max(0, h.n - alive), lvl = Math.min(h.lvl, Math.max(f[4], f[1]));   // a rocket stands on its tail: nose up is level for it
+  let r = RATE.findIndex(x => h.vy < x[0]); if (lost > 0 && r < 3) r = 3; if (lost > h.n * .15 || lvl < .3) r = 4; else if (lvl < .75 && r < 3) r = 3;
+  const p = r === 4 ? 0 : Math.max(5, Math.round(100 - h.vy * 11 - (1 - lvl) * 60 - lost * 6)), key = app.scene, old = best[key] || 0; if (p > old) { best[key] = p; UP.sv('wreckworks3d.landBest', best); }
+  el.children[0].textContent = RATE[r][1] + (h.wet ? ' splashdown' : ' landing'); el.children[0].style.color = RATE[r][2];
+  el.children[1].textContent = `${h.vy.toFixed(1)} m/s down · ${Math.round(h.vh * 3.6)} km/h${lost ? ' · lost ' + lost + (lost > 1 ? ' parts' : ' part') : ''} · ${p}/100${p > old && p ? ' · best here' : old ? ' · best ' + old : ''}`;
+  el.classList.add('on'); clearTimeout(hideT); hideT = setTimeout(() => el.classList.remove('on'), 4500); UP.lastLanding = {r: RATE[r][1], p, vy: h.vy, lost};
+  if (r < 3 && W.Sound.beep) [660, 880, 1100].slice(0, 3 - r).forEach((hz, i) => setTimeout(() => W.Sound.beep(hz, .1), i * 95));
 });
 })(); } catch (e) { console.error('upgrade 70-landing.js:', e); }
 // ---- game/up/90-online.js ----
