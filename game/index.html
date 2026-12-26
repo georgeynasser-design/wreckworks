@@ -20776,7 +20776,7 @@ function loud(sim, sid) {
 // terrain height from a coarse grid that is filled in as it's needed (the open world's terrain is slow to work out)
 function gh(sim, x, z) {
   const X = st(sim), c = sim.lim > 8000 ? 24 : 12, i = Math.round(x / c), j = Math.round(z / c), k = (i + 5000) * 10007 + j;
-  let h = X.hgt.get(k); if (h === undefined) { if (X.hgt.size > 40000) X.hgt.clear(); h = sim.terrain.h(i * c, j * c); X.hgt.set(k, h); }
+  let h = X.hgt.get(k); if (h === undefined) { if (X.hgt.size > 40000) X.hgt.clear(); h = sim.sceneKey === 'world' ? sim.hFast(i * c, j * c) : sim.terrain.h(i * c, j * c); X.hgt.set(k, h); }
   return h;
 }
 // is land in the way? {r: clear for radar and eyes, s: clear for sound under water}. Remembered for a second or so
@@ -22529,24 +22529,31 @@ const floats = cells => { let m = 0, v = 0; for (const c of cells) { m += cellMa
 let redo = null;   // where to put the player back between waves: {c, hd}
 { const old = spawnPoint;
   spawnPoint = function (cells, sk, slot) {
-    const sc = hasScene(sk) ? SCENES[sk] : null, sea = sc && (sc.sea || (sk === 'world' ? worldSea() : null));
-    if (sea && !cells.some(c => BT[c.t].wheel) && cells.filter(c => BT[c.t].aero && !BT[c.t].spoiler).length < 6 && (isBoat(cells) || (sk === 'ocean' && floats(cells)))) {
+    const sc = hasScene(sk) ? SCENES[sk] : null;
+    // decide that this build belongs in the water before asking where the water is: that can mean searching the open world
+    const wet = !!sc && (!!sc.sea || sk === 'world') && !cells.some(c => BT[c.t].wheel) && cells.filter(c => BT[c.t].aero && !BT[c.t].spoiler).length < 6 && (isBoat(cells) || (sk === 'ocean' && floats(cells)));
+    const sea = wet ? sc.sea || worldSea() : null;
+    if (sea) {
       const n = slot | 0; if (sk === 'ocean') return [sea[0] - 55 * Math.floor(n / 9), sea[1], sea[2] + 16 * (n % 9)];
       const k = Math.ceil(n / 2) * (n % 2 ? 1 : -1); return [sea[0], sea[1], sea[2] + 14 * k];
     }
     return old(cells, sk, slot);
   }; }
-// the open world: the nearest good water to the place you've chosen to start, looked for once
+// the open world: the nearest good water to the place you've chosen to start, looked for once. The search reads the coarse
+// height map: the full one builds a 64 m tile for every new place it is asked about, and a search of the whole map froze the
+// game for over a minute. Only a spot that already looks right is checked against the full ground.
 let wSea = null;
 function worldSea() {
   const s = SCENES.world.spawn, key = s.join(); if (wSea && wSea.key === key) return wSea.p;
-  const T = TERRAINS.world, deep = (x, z) => T.h(x, z) < -5; let p = null;
+  const T = TERRAINS.world; let p = null, checks = 0; WorldGen.ensure();
+  const deep = (x, z) => WorldGen.hCoarse(x, z) < -6, sure = (x, z) => { for (let q = 0; q < 8; q++) if (T.h(x + Math.cos(q * .785) * 40, z + Math.sin(q * .785) * 40) > -4) return false; return T.h(x, z) < -4 && T.h(x + 120, z) < -4; };
   for (let r = 0; r < 7500 && !p; r += 60) for (let a = 0, n = Math.max(1, Math.round(r * 6.28 / 90)); a < n; a++) {
     const x = Math.round(s[0] + Math.cos(a / n * 6.283) * r), z = Math.round(s[2] + Math.sin(a / n * 6.283) * r);
     if (Math.abs(x) > 7600 || Math.abs(z) > 7600 || !deep(x, z)) continue;
     let ok = true; for (let q = 0; q < 16 && ok; q++) for (const R of [25, 60]) if (!deep(x + Math.cos(q * .3927) * R, z + Math.sin(q * .3927) * R)) { ok = false; break; }
     if (ok) for (let d = 60; d <= 240 && ok; d += 30) ok = deep(x + d, z);
-    if (ok) { p = [x, 0, z]; break; }
+    if (ok && checks++ < 12 && sure(x, z)) { p = [x, 0, z]; break; }
+    if (checks >= 12) { r = 1e9; break; }
   }
   wSea = {key, p}; return p;
 }
