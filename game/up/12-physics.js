@@ -21,7 +21,7 @@ PHYS.hud = (mode, id, fn) => huds.push({mode, id, fn, el: null, bad: 0});
 
 // ---------- the switch ----------
 const css = document.createElement('style');
-css.textContent = `#phHud { position: absolute; left: 12px; z-index: 2; pointer-events: none; min-width: 132px; padding: 6px 9px 7px; border-left: 3px solid #4fd1c5; background: rgba(10,14,18,.66); font: 500 11px var(--f-mono); color: #dce6ec; display: grid; gap: 3px; }
+css.textContent = `#phHud { position: absolute; left: 12px; top: 106px; z-index: 2; pointer-events: none; min-width: 132px; padding: 6px 9px 7px; border-left: 3px solid #4fd1c5; background: rgba(10,14,18,.66); font: 500 11px var(--f-mono); color: #dce6ec; display: grid; gap: 3px; }
 #phHud.arc { border-color: var(--amber); } #phHud b { font: 700 11px var(--f-disp); letter-spacing: .1em; text-transform: uppercase; color: var(--dim); }
 #phHud div { display: grid; grid-template-columns: 1fr auto; gap: 0 12px; } #phHud i { grid-column: 1 / 3; height: 3px; background: #26303a; } #phHud i::after { content: ''; display: block; height: 100%; width: calc(var(--v) * 100%); background: #4fd1c5; }
 #phHud .w, #phHud .w span { color: #ff7a66; } #phHud .w i::after { background: #ff5a43; } #phHud span { color: var(--dim); }
@@ -79,7 +79,8 @@ Naval.on('hud', s => {
     if (a.textContent !== r.label) a.textContent = r.label; if (b.textContent !== v) b.textContent = v;
     c.hidden = r.bar === undefined; if (r.bar !== undefined) c.style.setProperty('--v', Math.max(0, Math.min(1, r.bar)).toFixed(2));
   }
-  if (hud.hidden === n > 0) hud.hidden = !n; if (n) hud.className = s.ph === 'arcade' ? 'arc' : '';
+  if (hud.hidden === n > 0) { hud.hidden = !n; Naval.dock(); }   // placed in the same frame it appears, never over the logo
+  if (n) hud.className = s.ph === 'arcade' ? 'arc' : '';
 });
 // others online see which physics you're using
 Naval.on('presence', (s, nv) => { if (s.ph) nv.ph = s.ph === 'real' ? 2 : 1; });
