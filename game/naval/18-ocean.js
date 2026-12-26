@@ -485,10 +485,17 @@ function fishGeo() {   // nose along +x, .5 m long
   for (let i = 0; i + 1 < R.length; i++) { const a = ring(R[i]), b = ring(R[i + 1]); for (let k = 0; k < 4; k++) { const l = (k + 1) & 3; P.push(...a[k], ...b[k], ...a[l], ...a[l], ...b[k], ...b[l]); } }
   for (const s of [1, -1]) P.push(-.18, 0, 0, -.29, .08 * s, 0, -.25, 0, 0, -.18, 0, 0, -.25, 0, 0, -.29, .08 * s, 0); P.push(.04, .08, 0, -.08, .13, 0, -.09, .06, 0, .04, .08, 0, -.09, .06, 0, -.08, .13, 0); return geoOf(P);
 }
+const DRYBOX = {m: {value: new THREE.Matrix4()}, h: {value: new THREE.Vector3(0, 0, 0)}};
 function sway(m, amt) {
-  m.onBeforeCompile = s => { s.uniforms.uTk = S.uT; s.vertexShader = 'uniform float uTk;\n' + s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+  // nothing growing on the bottom shows inside the hull you're walking round in (DRYBOX is set by game/up/85-aboard.js)
+  m.onBeforeCompile = s => { s.uniforms.uTk = S.uT; s.uniforms.uDry = DRYBOX.m; s.uniforms.uDryH = DRYBOX.h;
+    s.fragmentShader = 'uniform mat4 uDry; uniform vec3 uDryH; varying vec3 vDryP;\n' + s.fragmentShader.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (all(lessThan(abs((uDry * vec4(vDryP, 1.)).xyz), uDryH))) discard;');
+    s.vertexShader = 'uniform float uTk; varying vec3 vDryP;\n' + s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
 #ifdef USE_INSTANCING
 { float ph = instanceMatrix[3].x * .21 + instanceMatrix[3].z * .17, k = position.y * position.y * ${f1(amt)}; transformed.x += (sin(uTk * .7 + ph + position.y * 2.5) + .5) * k; transformed.z += cos(uTk * .55 + ph * 1.3 + position.y * 2.) * k * .8; }
+vDryP = (modelMatrix * instanceMatrix * vec4(transformed, 1.)).xyz;
+#else
+vDryP = (modelMatrix * vec4(transformed, 1.)).xyz;
 #endif`); }; m.customProgramCacheKey = () => 'seasway' + amt; return m;
 }
 function bedInit() {
@@ -719,7 +726,7 @@ Sim.prototype.puff = function (x, y, z, t, vx, vy, vz, s, life) {
   if (t !== 'splash' || !O.on || !O.app || this !== O.app.sim) return puff0.call(this, x, y, z, t, vx, vy, vz, s, life);
   SP.n++; if (Math.random() > SP.p) return; bit(s > .7 && Math.random() < .35 ? K.mist : K.spray, x, y, z, vx, vy, vz, Math.min(1.4, s * .55) * rnd(.4, 1.1), life * 1.4);
 };
-Naval.ocean = {splash, column, patch, ring, oil, bit, kinds: K, get state() { return O; }, foam: FM, parts: PT, bed, G, S, UW, BD, DRY};
+Naval.ocean = {drybox: DRYBOX, splash, column, patch, ring, oil, bit, kinds: K, get state() { return O; }, foam: FM, parts: PT, bed, G, S, UW, BD, DRY};
 
 // ======================= sound =======================
 // Everything goes through one low-pass on the engine's master volume, which closes when the camera is under water. Sounds

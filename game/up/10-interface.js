@@ -77,7 +77,7 @@ const KIND = [
   ['Land', ['buggy', 'rammer', 'derby', 'shockrover', 'towtruck', 'turret', 'tank', 'tracktank', 'crane']],
   ['Air', ['plane', 'jet', 'gearjet', 'bomber', 'gunship', 'blimp', 'skydiver']],
   ['Water', ['speedboat', 'hovercraft', 'liferaft', 'trawler', 'speedcat', 'foiler', 'steamer', 'sloop', 'galleon', 'whaler']],
-  ['Warships', ['torpedoboat', 'subhunter', 'destroyer', 'battleship', 'fireship', 'spyship', 'ghostship', 'minisub', 'attacksub']],
+  ['Warships', ['torpedoboat', 'subhunter', 'destroyer', 'battleship', 'fireship', 'spyship', 'ghostship', 'minisub', 'attacksub', 'walksub']],
   ['Space', ['rocket', 'ionship']],
 ];
 // the scene a vehicle suits, offered when the player picks it while somewhere it can't work
