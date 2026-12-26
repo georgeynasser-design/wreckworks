@@ -18,7 +18,7 @@ let on = UP.ld('wreckworks3d.fhud', true) !== false, flyer = false, flyT = 0, si
 })();
 // is the player's build something that flies? (wings, rotors, jets, rockets or balloons) — checked now and then, builds change
 function flies(sim) {
-  for (const B of sim.blocks) { if (B.dead || B.sid !== sim.player) continue; const bt = B.bt || {}; if (bt.aero || bt.rotor || bt.crotor || bt.tjet || bt.jet || bt.cwing || bt.wing) return true; }
+  for (const B of sim.blocks) { if (B.dead || B.sid !== sim.player) continue; const bt = B.bt || {}; if (bt.aero || bt.rotor || bt.crotor || bt.tjet || bt.jet || bt.cwing || bt.wing || (bt.eng && bt.T && bt.dir)) return true; }
   return false;
 }
 function beep(f, len) {
