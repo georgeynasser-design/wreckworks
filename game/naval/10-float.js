@@ -167,7 +167,7 @@ function refresh(sim, S, fl) {
   for (const C of fl.comps) {
     if (C.gone) continue;
     for (const w of C.walls) {
-      if (ok(w)) continue;
+      if (ok(w) && !blocks[w].hopen) continue;   // an open hatch is a hole
       // follow the gap through any other missing blocks to whatever is on the far side
       const W = blocks[w], seen = new Set([w]), st = [w], to = new Set();
       while (st.length) {
@@ -175,7 +175,7 @@ function refresh(sim, S, fl) {
         for (const d of NB6) {
           const k = K(B.gi + d[0], B.gj + d[1], B.gk + d[2]), c = fl.cells.get(k), b = fl.at.get(k);
           if (c !== undefined) { if (c !== C.id) to.add(fl.comps[c].gone ? -1 : c); } else if (b === undefined || !wallOf(blocks[b])) to.add(-1);
-          else if (!ok(b) && !seen.has(b)) { seen.add(b); st.push(b); }
+          else if ((!ok(b) || blocks[b].hopen) && !seen.has(b)) { seen.add(b); st.push(b); }
         }
       }
       if (!to.size) continue;

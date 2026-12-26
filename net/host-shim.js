@@ -18,7 +18,7 @@ import {joinRoom, scale, getRelaySockets} from 'trystero';
 
 // Bump PROTOCOL whenever a game update changes what players send each other. Players on different protocol
 // numbers land in different rooms, so an old copy never misreads a new one.
-const PROTOCOL = 2;
+const PROTOCOL = 3;
 const APP_ID = 'wreckworks-p2p-v' + PROTOCOL;
 const RELAYS = 8;                 // how many matchmaking relays to use at once (of Trystero's public list)
 const MAX_USERS = 16;             // a full mesh gets heavy past this; the game is best at 8 or fewer

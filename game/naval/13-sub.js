@@ -403,6 +403,7 @@ PRESETS.walksub = {n: 'Walk-in submarine', make() {
   f.box('phull', 6, 6, 0, 1, -1, 1).box('phull', -7, -7, 0, 1, -1, 1);                    // the ends of the rooms
   f.box('bulkhead', -1, -1, 0, 1, -1, -1).box('bulkhead', -1, -1, 0, 1, 1, 1);            // the doorway is between them
   // control room: the helm up front, sonar and depth keeper either side
+  f('hatch', 3, 2, 0, 1);                                                                 // up to the deck
   f('conn', 5, 0, 0)('sonar', 5, 0, -1)('trimctl', 5, 0, 1);
   // engine room: air, pumps
   f('airflask', -6, 0, -1)('airflask', -6, 0, 1)('pump', -3, 0, -1)('pump', -3, 0, 1);

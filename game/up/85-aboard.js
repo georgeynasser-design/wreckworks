@@ -21,7 +21,10 @@ function plan(s) {
   while (st.length) { const c = st.pop(); for (let q = 0; q < 6; q++) { const d = c.slice(), ax = q >> 1; d[ax] += q & 1 ? 1 : -1; if (d[ax] < a[ax] - 1 || d[ax] > b[ax] + 1) continue; const k = K(d[0], d[1], d[2]); if (out.has(k) || A.map.has(k)) continue; out.add(k); st.push(d); } }
   for (let i = a[0]; i <= b[0]; i++) for (let j = a[1]; j <= b[1]; j++) for (let k = a[2]; k <= b[2]; k++) { const c = K(i, j, k); if (!A.map.has(c) && !out.has(c)) A.room.add(c); }
   for (let i = a[0]; i <= b[0]; i++) for (let j = a[1]; j <= b[1]; j++) for (let k = a[2]; k <= b[2]; k++) if (A.room.has(K(i, j, k)) && A.room.has(K(i, j + 1, k)) && A.map.has(K(i, j - 1, k))) A.stand.push([i, j, k]);
+  // a ladder under each hatch in a deck, down to the floor
+  for (const h of Naval.hatch.all(s)) { const B = s.blocks[h], up = DIRS[B.rot | 0][1]; let n = 0; if (up) while (n < 5 && !A.map.has(K(Math.round(B.gi), Math.round(B.gj) - up * (n + 1), Math.round(B.gk)))) n++; B.lad = n < 5 ? n : 0; }
 }
+const shaft = (x, y, z) => { const i = Math.floor(x), k = Math.floor(z), j = Math.floor(y + .1); for (let q = -2; q < 5; q++) { const b = A.map.get(K(i, j + q, k)); if (b !== undefined && A.sim.blocks[b].bt.hatch && DIRS[A.sim.blocks[b].rot | 0][1]) return true; } return false; };
 const roomy = () => A.stand.length >= 2;
 let aliveN = 0;
 function check(s, dt) {
@@ -57,7 +60,7 @@ function frame(s, dt) {
 // ---------- walking: a box in the grid, one axis at a time ----------
 const hits = (x, y, z, h) => {
   const i0 = Math.floor(x - R), i1 = Math.floor(x + R), k0 = Math.floor(z - R), k1 = Math.floor(z + R), j0 = Math.floor(y + .02), j1 = Math.floor(y + h);
-  for (let i = i0; i <= i1; i++) for (let k = k0; k <= k1; k++) for (let j = j0; j <= j1; j++) if (A.map.has(K(i, j, k))) return true;
+  for (let i = i0; i <= i1; i++) for (let k = k0; k <= k1; k++) for (let j = j0; j <= j1; j++) { const b = A.map.get(K(i, j, k)); if (b !== undefined && !A.sim.blocks[b].hopen) return true; }
   return false;
 };
 function walk(s, dt) {
@@ -68,13 +71,16 @@ function walk(s, dt) {
   if (up && A.gnd) { U[1] = 3.4; A.gnd = false; A.airT = 0; } A.airT = A.gnd ? 0 : (A.airT || 0) + dt;
   // a shaft, or a step up: keep Space held against a wall and you climb it
   const wall = hits(P[0] + fx * .2, P[1], P[2] + fz * .2, h) || hits(P[0] - fx * .2, P[1], P[2] - fz * .2, h) || hits(P[0] - fz * .2, P[1], P[2] + fx * .2, h) || hits(P[0] + fz * .2, P[1], P[2] - fx * .2, h);
-  if (up && wall && !A.gnd && A.airT > .12) U[1] = Math.max(U[1], 2.1);
+  const lad = shaft(P[0], P[1], P[2]); if (lad && up) for (const ax of [0, 2]) U[ax] = cl((Math.floor(P[ax]) + .5 - P[ax]) * 9, -2, 2);   // on the ladder: to the middle of the shaft, clear of the rim
+  if (up && (wall || lad) && !A.gnd && A.airT > .12) U[1] = Math.max(U[1], 2.1); else if (lad && !A.gnd && U[1] < -1.8) U[1] = -1.8;   // slide down a ladder, don't fall
   const steps = Math.max(1, Math.ceil(Math.max(Math.abs(U[0]), Math.abs(U[1]), Math.abs(U[2])) * dt / .2)), t = dt / steps; let gnd = false;
   for (let q = 0; q < steps; q++) {
     for (const ax of [0, 2]) { const w = P[ax]; P[ax] += U[ax] * t; if (hits(P[0], P[1], P[2], h)) { P[ax] = w; U[ax] = 0; } }
     const w = P[1]; P[1] += U[1] * t; if (hits(P[0], P[1], P[2], h)) { if (U[1] < 0) { P[1] = Math.floor(w + .02); if (hits(P[0], P[1], P[2], h)) P[1] = w; gnd = true; } else P[1] = w; U[1] = 0; }
   }
   A.gnd = gnd; const v = Math.hypot(U[0], U[2]), b0 = A.bob; if (gnd) A.bob += v * dt * 2.3; if (gnd && v > .8 && Math.floor(b0 / Math.PI) !== Math.floor(A.bob / Math.PI)) step(v);
+  // out through an open hatch: you're on foot in the ordinary way from there
+  const ck = K(Math.floor(P[0]), Math.floor(P[1] + .12), Math.floor(P[2])); if (!A.map.has(ck) && !A.room.has(ck) && Naval.hatch.all(s).some(b => s.blocks[b].hopen)) A.out = (A.out || 0) + dt; else A.out = 0;
   // through a hole in the hull and gone
   return P[1] > A.lo[1] - 3 && P[0] > A.lo[0] - 3 && P[0] < A.hi[0] + 4 && P[2] > A.lo[2] - 3 && P[2] < A.hi[2] + 4;
 }
@@ -88,9 +94,9 @@ function step(v) {
 const seatOf = B => !B.dead && (B.t === 'cockpit' || B.bt.seat);
 function helm(s, far) { let best = -1, bd = far; for (const b of mine(s) || []) { const B = s.blocks[b]; if (!seatOf(B)) continue; const d = Math.hypot(B.gi + .5 - A.p[0], B.gj + .3 - A.p[1], B.gk + .5 - A.p[2]); if (d < bd) { bd = d; best = b; } } return best; }
 const ORDER = [-1, -.5, 0, .3, .6, 1], SAY = ['Full astern', 'Half astern', 'Stop', 'Slow ahead', 'Half ahead', 'Full ahead'];
-function enter(s) {
+function enter(s, at) {
   A.t = 0; A.n = -1; check(s, 0); if (!roomy()) { UP.toast('No room to stand in here: leave a closed space two blocks high'); return; }
-  const B = s.ref >= 0 && s.blocks[s.ref], c = B ? [B.gi, B.gj, B.gk] : A.stand[0]; let best = A.stand[0], bd = 1e9;
+  const B = s.ref >= 0 && s.blocks[s.ref], H = at === undefined ? B : s.blocks[at], c = H ? [H.gi, H.gj, H.gk] : A.stand[0]; let best = A.stand[0], bd = 1e9;
   for (const q of A.stand) { const d = Math.hypot(q[0] - c[0], (q[1] - c[1]) * 1.5, q[2] - c[2]); if (d < bd) { bd = d; best = q; } }
   A.p = [best[0] + .5, best[1] + .01, best[2] + .5]; A.v = [0, 0, 0]; A.yaw = 0; A.pit = 0; A.gnd = true; A.crouch = 0; Q.init = false; A.refT = 0; A.cy = cam.yaw; A.cp = cam.pitch;
   // face the way the boat goes
@@ -113,18 +119,41 @@ function outside(s) {
   if (at === null) return; const c = at * 3, x = s.bc[c], z = s.bc[c + 2]; if (s.water > -1e8 && top < s.seaAt(x, z) + .3) { UP.toast('The hatch is under water: surface first ([ blows the tanks)'); return; }
   leave(s); A.dist = cam.dist; Chars.toggle(s); const p = Chars.pos(); if (Chars.on) { p.set(x, top + .65, z); Chars.vel().set(s.vel[0], s.vel[1], s.vel[2]); }
 }
+// Space climbs in here and is the jetpack out there: whoever comes up a ladder holding it has to let go before it counts again
+let dropped = false;
+function dropJump() { if (keys.Space) dropped = true; keys.Space = 0; touch.jump = false; }
+window.addEventListener('keydown', e => { if (e.code !== 'Space' || !dropped) return; if (e.repeat) { e.preventDefault(); e.stopImmediatePropagation(); } else dropped = false; }, true);
+window.addEventListener('keyup', e => { if (e.code === 'Space') dropped = false; }, true);
+window.addEventListener('blur', () => { dropped = false; });
 // F on deck, or anywhere against the hull: back in through the hatch (a seat in reach still wins: that puts you at the controls)
 const toggle0 = Chars.toggle;
 Chars.toggle = s => {
   if (Chars.on && s && s === A.sim && roomy()) {
     const p = Chars.pos(); let near = 1e9, seat = 1e9;
     for (const b of mine(s) || []) { const B = s.blocks[b]; if (B.dead) continue; s.basis(b); const c = b * 3, d = Math.hypot(s.bc[c] - p.x, s.bc[c + 1] - p.y - .8, s.bc[c + 2] - p.z); near = Math.min(near, d); if (seatOf(B)) seat = Math.min(seat, d); }
+    let hb = -1, hd = 3; for (const b of Naval.hatch.all(s)) { const c = b * 3, d = Math.hypot(s.bc[c] - p.x, s.bc[c + 1] - p.y, s.bc[c + 2] - p.z); if (d < hd) { hd = d; hb = b; } }
+    if (hb >= 0) { Chars.reset(); if (A.dist) cam.dist = A.dist; Naval.hatch.set(s, hb, true); enter(s, hb); return; }
     if (near < 2.2 && seat > 2.4) { Chars.reset(); if (A.dist) cam.dist = A.dist; enter(s); return; }
   }
   return toggle0(s);
 };
 Naval.action({id: 'aboard', key: 'KeyF', cap: 'F', when: s => A.sim === s && (A.on || roomy()) && !Chars.on && !Chars.riding, label: s => !A.on ? 'Walk inside' : helm(s, 2.1) >= 0 ? 'Take the helm' : 'Find the helm', on: s => A.on && helm(s, 2.1) >= 0, press: s => A.on ? sit(s) : enter(s)});
-Naval.action({id: 'hatch', key: 'KeyE', cap: 'E', label: 'Go up on deck', when: s => A.on, press: s => outside(s)});
+// E: the hatch you're looking at, or the one you're standing under. A boat without one still has a way up when she's surfaced
+function aim(s, far) {
+  const h = EYE + (LOWEYE - EYE) * A.crouch; let x = A.p[0], y = A.p[1] + h, z = A.p[2]; const cx = Math.cos(A.yaw) * Math.cos(A.pit) * .08, cy = Math.sin(A.pit) * .08, cz = Math.sin(A.yaw) * Math.cos(A.pit) * .08;
+  for (let q = 0; q < far / .08; q++) { x += cx; y += cy; z += cz; const n = A.map.get(K(Math.floor(x), Math.floor(y), Math.floor(z))); if (n !== undefined && !s.blocks[n].dead) return n; } return -1;
+}
+function myHatch(s) {
+  const b = aim(s, 2.8); if (b >= 0 && s.blocks[b].bt.hatch) return b;
+  let best = -1, bd = 1.3; for (const q of Naval.hatch.all(s)) { const B = s.blocks[q], d = Math.hypot(B.gi + .5 - A.p[0], Math.max(0, Math.abs(B.gj + .5 - A.p[1] - 1) - 1.4), B.gk + .5 - A.p[2]); if (d < bd) { bd = d; best = q; } } return best;
+}
+function work(s) {
+  const L = Naval.hatch.all(s); if (!L.length) { outside(s); return; } const b = myHatch(s); if (b < 0) { UP.toast('Walk up to a hatch'); return; }
+  const B = s.blocks[b]; if (B.hopen && hits2(B)) { UP.toast('You\'re in the way'); return; } Naval.hatch.set(s, b, !B.hopen);
+  if (B.hopen) { s.basis(b); const c = b * 3, x = s.bc[c], z = s.bc[c + 2]; UP.toast(s.water > -1e8 && s.bc[c + 1] < s.seaAt(x, z) ? 'Hatch open under water!' : DIRS[B.rot | 0][1] ? 'Hatch open: hold Space to climb' : 'Hatch open'); }
+}
+const hits2 = B => Math.abs(B.gi + .5 - A.p[0]) < .5 + R && Math.abs(B.gk + .5 - A.p[2]) < .5 + R && A.p[1] < B.gj + 1 && A.p[1] + TALL > B.gj;
+Naval.action({id: 'hatch', key: 'KeyE', cap: 'E', label: s => { if (!Naval.has(s, 'hatch', s.player)) return 'Go up on deck'; const b = myHatch(s); return b < 0 ? 'Find a hatch' : s.blocks[b].hopen ? 'Close hatch' : 'Open hatch'; }, when: s => A.on, press: s => work(s)});
 
 // ---------- each frame ----------
 Naval.on('input', (s, a, dt) => {
@@ -155,6 +184,7 @@ Naval.on('camera', (c, s, a, dt) => {
   cam.pitch = .4; A.cp = .4;
   if (!a.paused && !walk(s, Math.min(dt, .05))) { leave(s); UP.toast('Out through the hole!'); Chars.toggle(s); return; }
   if (!frame(s, dt)) { leave(s); return; }
+  if (A.out > .1) { A.out = 0; const x = Q.p.clone(), v = Q.v.clone(); leave(s); A.dist = cam.dist; Chars.toggle(s); dropJump(); if (Chars.on) { Chars.pos().copy(x); Chars.pos().y += .1; Chars.vel().copy(v); } UP.toast('On deck. F by the hatch goes back in'); return; }
   const h = EYE + (LOWEYE - EYE) * A.crouch + (A.gnd ? Math.abs(Math.sin(A.bob)) * .035 * Math.min(1, Math.hypot(A.v[0], A.v[2]) / 2) : 0);
   upv.set(0, 1, 0).applyQuaternion(Q.q); eye.copy(Q.p).addScaledVector(upv, h);
   dir.set(Math.cos(A.yaw) * Math.cos(A.pit), Math.sin(A.pit), Math.sin(A.yaw) * Math.cos(A.pit)).applyQuaternion(Q.q);
@@ -197,12 +227,13 @@ const css = document.createElement('style');
 css.textContent = `#abHud { position: absolute; inset: 0; pointer-events: none; z-index: 2; } #abHud i { position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px; border-radius: 50%; background: rgba(255,255,255,.75); }
 #abHud b { position: absolute; left: 50%; top: calc(50% + 16px); transform: translateX(-50%); font: 600 12px var(--f-mono); color: #eaf2f6; text-shadow: 0 1px 3px #000; white-space: nowrap; }
 #abHud p { position: absolute; left: 50%; bottom: 150px; transform: translateX(-50%); margin: 0; font: 500 12px var(--f-mono); color: #dce6ec; background: rgba(10,14,18,.62); padding: 5px 10px; border-left: 3px solid var(--amber); white-space: nowrap; }
+#abHud:not([hidden]) ~ #toast, #app:has(> #abHud:not([hidden])) #toast { bottom: calc(var(--dockH, 200px) + 52px); }
 @media (max-width: 560px) { #abHud p { font-size: 10px; bottom: 190px; } }`;
 document.head.appendChild(css);
 const hudEl = document.createElement('div'); hudEl.id = 'abHud'; hudEl.hidden = true; hudEl.innerHTML = '<i></i><b></b><p></p>'; $('app').appendChild(hudEl);
 const pct = x => Math.round(cl(x || 0, 0, 1) * 100) + '%';
 function name(s, B) {
-  const t = B.bt; if (seatOf(B)) return 'Helm: F to steer'; if (t.bal) return t.n + ' ' + pct(B.balFill) + ' full'; if ((B.flood || 0) > .05) return t.n + ', flooding ' + pct(B.flood);
+  const t = B.bt; if (seatOf(B)) return 'Helm: F to steer'; if (t.hatch) return 'Hatch, ' + (B.hopen ? 'open' : 'shut') + ': E'; if (t.bal) return t.n + ' ' + pct(B.balFill) + ' full'; if ((B.flood || 0) > .05) return t.n + ', flooding ' + pct(B.flood);
   if (B.broken > B.limit * .25) return t.n + ', damaged'; return t.n;
 }
 Naval.on('hud', s => {
@@ -215,5 +246,5 @@ Naval.on('hud', s => {
 });
 // friends see you standing in your boat
 const net0 = Chars.net; Chars.net = () => A.on ? [+Q.p.x.toFixed(2), +Q.p.y.toFixed(2), +Q.p.z.toFixed(2), +Math.atan2(dir.x, dir.z).toFixed(2), 0] : net0();
-UP.help('Walking inside', 'In a sub or ship with a room in it (a closed space at least two blocks high), press <b>F</b> to leave the helm and walk around in first person. <b>WASD</b> walks, <b>Shift</b> runs, <b>Space</b> jumps, or climbs when held against a wall, <b>Ctrl</b> crouches; click to look with the mouse, or drag. She keeps going without you: <b>↑ ↓</b> set the engines and <b>← →</b> the rudder from anywhere on board, and <b>[ ]</b> still work the tanks. <b>F</b> at the helm steers again; <b>E</b> goes up on deck when she is surfaced. Try the <b>Walk-in submarine</b> in Warships.');
+UP.help('Walking inside', 'In a sub or ship with a room in it (a closed space at least two blocks high), press <b>F</b> to leave the helm and walk around in first person. <b>WASD</b> walks, <b>Shift</b> runs, <b>Space</b> jumps, or climbs when held against a wall, <b>Ctrl</b> crouches; click to look with the mouse, or drag. She keeps going without you: <b>↑ ↓</b> set the engines and <b>← →</b> the rudder from anywhere on board, and <b>[ ]</b> still work the tanks. <b>F</b> at the helm steers again; <b>E</b> opens or shuts the <b>Hatch</b> in front of you (hold Space to climb its ladder); shut it before you dive. Try the <b>Walk-in submarine</b> in Warships.');
 UP.aboardState = A;
