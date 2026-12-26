@@ -20782,7 +20782,7 @@ function loud(sim, sid) {
 // terrain height from a coarse grid that is filled in as it's needed (the open world's terrain is slow to work out)
 function gh(sim, x, z) {
   const X = st(sim), c = sim.lim > 8000 ? 24 : 12, i = Math.round(x / c), j = Math.round(z / c), k = (i + 5000) * 10007 + j;
-  let h = X.hgt.get(k); if (h === undefined) { if (X.hgt.size > 40000) X.hgt.clear(); h = sim.terrain.h(i * c, j * c); X.hgt.set(k, h); }
+  let h = X.hgt.get(k); if (h === undefined) { if (X.hgt.size > 40000) X.hgt.clear(); h = sim.sceneKey === 'world' ? sim.hFast(i * c, j * c) : sim.terrain.h(i * c, j * c); X.hgt.set(k, h); }
   return h;
 }
 // is land in the way? {r: clear for radar and eyes, s: clear for sound under water}. Remembered for a second or so
@@ -22535,24 +22535,31 @@ const floats = cells => { let m = 0, v = 0; for (const c of cells) { m += cellMa
 let redo = null;   // where to put the player back between waves: {c, hd}
 { const old = spawnPoint;
   spawnPoint = function (cells, sk, slot) {
-    const sc = hasScene(sk) ? SCENES[sk] : null, sea = sc && (sc.sea || (sk === 'world' ? worldSea() : null));
-    if (sea && !cells.some(c => BT[c.t].wheel) && cells.filter(c => BT[c.t].aero && !BT[c.t].spoiler).length < 6 && (isBoat(cells) || (sk === 'ocean' && floats(cells)))) {
+    const sc = hasScene(sk) ? SCENES[sk] : null;
+    // decide that this build belongs in the water before asking where the water is: that can mean searching the open world
+    const wet = !!sc && (!!sc.sea || sk === 'world') && !cells.some(c => BT[c.t].wheel) && cells.filter(c => BT[c.t].aero && !BT[c.t].spoiler).length < 6 && (isBoat(cells) || (sk === 'ocean' && floats(cells)));
+    const sea = wet ? sc.sea || worldSea() : null;
+    if (sea) {
       const n = slot | 0; if (sk === 'ocean') return [sea[0] - 55 * Math.floor(n / 9), sea[1], sea[2] + 16 * (n % 9)];
       const k = Math.ceil(n / 2) * (n % 2 ? 1 : -1); return [sea[0], sea[1], sea[2] + 14 * k];
     }
     return old(cells, sk, slot);
   }; }
-// the open world: the nearest good water to the place you've chosen to start, looked for once
+// the open world: the nearest good water to the place you've chosen to start, looked for once. The search reads the coarse
+// height map: the full one builds a 64 m tile for every new place it is asked about, and a search of the whole map froze the
+// game for over a minute. Only a spot that already looks right is checked against the full ground.
 let wSea = null;
 function worldSea() {
   const s = SCENES.world.spawn, key = s.join(); if (wSea && wSea.key === key) return wSea.p;
-  const T = TERRAINS.world, deep = (x, z) => T.h(x, z) < -5; let p = null;
+  const T = TERRAINS.world; let p = null, checks = 0; WorldGen.ensure();
+  const deep = (x, z) => WorldGen.hCoarse(x, z) < -6, sure = (x, z) => { for (let q = 0; q < 8; q++) if (T.h(x + Math.cos(q * .785) * 40, z + Math.sin(q * .785) * 40) > -4) return false; return T.h(x, z) < -4 && T.h(x + 120, z) < -4; };
   for (let r = 0; r < 7500 && !p; r += 60) for (let a = 0, n = Math.max(1, Math.round(r * 6.28 / 90)); a < n; a++) {
     const x = Math.round(s[0] + Math.cos(a / n * 6.283) * r), z = Math.round(s[2] + Math.sin(a / n * 6.283) * r);
     if (Math.abs(x) > 7600 || Math.abs(z) > 7600 || !deep(x, z)) continue;
     let ok = true; for (let q = 0; q < 16 && ok; q++) for (const R of [25, 60]) if (!deep(x + Math.cos(q * .3927) * R, z + Math.sin(q * .3927) * R)) { ok = false; break; }
     if (ok) for (let d = 60; d <= 240 && ok; d += 30) ok = deep(x + d, z);
-    if (ok) { p = [x, 0, z]; break; }
+    if (ok && checks++ < 12 && sure(x, z)) { p = [x, 0, z]; break; }
+    if (checks >= 12) { r = 1e9; break; }
   }
   wSea = {key, p}; return p;
 }
@@ -26483,6 +26490,80 @@ addEventListener('keydown', e => {
 // ---------- first time: the Play menu opens by itself once (and once more for players from before it existed) ----------
 if (+ld('wreckworks3d.hubSeen', 0) < 2 && !navigator.webdriver && !/[?&]nohub\b/.test(location.search)) setTimeout(openHub, 900);
 })(); } catch (e) { console.error('upgrade 10-interface.js:', e); }
+// ---- game/up/30-driving.js ----
+try { (function () {
+// Upgrades: skid marks and tyre screech. A tyre's lowest rim node is its contact patch; if that patch is on the ground and
+// moving over it, the tyre is sliding (a planted, rolling tyre's contact point is still). That works for every wheel, any build.
+const W = window.__ww, THREE = window.THREE;
+const MAX = 1400;                                  // segments kept; the oldest are written over
+const pos = new Float32Array(MAX * 4 * 3), alp = new Float32Array(MAX * 4), idx = new Uint32Array(MAX * 6);
+for (let i = 0; i < MAX; i++) { const v = i * 4; idx.set([v, v + 1, v + 2, v + 1, v + 3, v + 2], i * 6); }
+const geo = new THREE.BufferGeometry();
+geo.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+geo.setAttribute('a', new THREE.BufferAttribute(alp, 1).setUsage(THREE.DynamicDrawUsage));
+geo.setIndex(new THREE.BufferAttribute(idx, 1)); geo.setDrawRange(0, 0);
+const mat = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+  vertexShader: 'attribute float a; varying float vA; void main() { vA = a; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: 'varying float vA; void main() { gl_FragColor = vec4(0.05, 0.05, 0.055, vA); }',
+});
+const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false; mesh.renderOrder = 1;
+let head = 0, count = 0, simRef = null, scene = null;
+const last = new Map();                            // wheel -> {x, y, z, lx, lz}: the previous patch, while it keeps sliding
+function clear() { head = 0; count = 0; geo.setDrawRange(0, 0); last.clear(); }
+function seg(a, b, wd, s) {
+  // a strip from a to b, wd wide, flat on the ground (a hair above it)
+  let dx = b.x - a.x, dz = b.z - a.z; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+  const nx = -dz * wd / 2, nz = dx * wd / 2, o = head * 12;
+  pos.set([a.x + nx, a.y + .03, a.z + nz, a.x - nx, a.y + .03, a.z - nz, b.x + nx, b.y + .03, b.z + nz, b.x - nx, b.y + .03, b.z - nz], o);
+  const al = Math.min(.62, .22 + s * .05); alp.set([al * .9, al * .9, al, al], head * 4);
+  head = (head + 1) % MAX; count = Math.min(MAX, count + 1);
+}
+// tyre screech: band-passed noise whose loudness follows how hard the tyres slide
+let sq = null;
+function screech(level, dt) {
+  const S = W.Sound; if (!S || !S.ctx || !S.master || !W.app.sound) return;
+  if (!sq) {
+    const c = S.ctx, n = c.sampleRate, buf = c.createBuffer(1, n, n), d = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+    const src = c.createBufferSource(); src.buffer = buf; src.loop = true;
+    const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1900; bp.Q.value = 7;
+    const bp2 = c.createBiquadFilter(); bp2.type = 'bandpass'; bp2.frequency.value = 3100; bp2.Q.value = 9;
+    const g = c.createGain(); g.gain.value = 0; src.connect(bp); src.connect(bp2); bp.connect(g); bp2.connect(g); g.connect(S.master); src.start();
+    sq = {g, bp, bp2, lv: 0};
+  }
+  sq.lv += (level - sq.lv) * Math.min(1, dt * 9);
+  const t = S.ctx.currentTime;
+  sq.g.gain.setTargetAtTime(Math.min(.32, sq.lv * .34), t, .03);
+  sq.bp.frequency.setTargetAtTime(1700 + sq.lv * 500, t, .05);
+}
+Naval.on('view', (view, sim, dt) => {
+  if (!scene || scene !== view.scene) { scene = view.scene; scene.add(mesh); }
+  if (sim !== simRef) { simRef = sim; clear(); }
+  if (!sim || !sim.ground || !sim.terrain || !sim.wheels.length || W.app.mode !== 'run' || !(dt > 0)) { screech(0, .05); return; }
+  const {px, py, pz, vx, vy, vz} = sim; let loud = 0, added = false;
+  for (const w of sim.wheels) {
+    const A = w.hubA, rim = w.rim;
+    if (!rim || !rim.length || !(sim.nf[A] & NF_ALIVE) || (sim.awakeS && !sim.awakeS[sim.ns[A]])) { last.delete(w); continue; }
+    let lo = -1, ly = 1e9; for (let k = 0; k < rim.length; k++) { const i = rim[k]; if (py[i] < ly) { ly = py[i]; lo = i; } }
+    const x = px[lo], z = pz[lo], gy = sim.terrain.h(x, z);
+    const wet = sim.water !== undefined && sim.water !== null && gy < sim.water;
+    const sp = Math.hypot(vx[lo], vz[lo]);
+    if (wet || ly - gy > .16 || sp < 2.6) { last.delete(w); continue; }
+    const cx = (px[A] + px[w.hubB]) / 2, cy = (py[A] + py[w.hubB]) / 2, cz = (pz[A] + pz[w.hubB]) / 2;
+    const R = Math.hypot(px[lo] - cx, py[lo] - cy, pz[lo] - cz) || .4;
+    const p = {x, y: gy, z}, q = last.get(w);
+    if (q) { const d = Math.hypot(x - q.x, z - q.z); if (d > .25 && d < 4) { seg(q, p, Math.max(.18, Math.min(.6, R * .55)), sp); last.set(w, p); added = true; } else if (d >= 4) last.set(w, p); }
+    else last.set(w, p);
+    loud = Math.max(loud, Math.min(1, (sp - 2.6) / 9));
+  }
+  if (added) {
+    geo.attributes.position.needsUpdate = true; geo.attributes.a.needsUpdate = true; geo.setDrawRange(0, count * 6);
+  }
+  screech(loud, dt);
+});
+UP.skids = () => count;
+})(); } catch (e) { console.error('upgrade 30-driving.js:', e); }
 /*END UP:modules*/
 </script>
 </body></html>

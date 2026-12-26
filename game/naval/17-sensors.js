@@ -84,7 +84,7 @@ function loud(sim, sid) {
 // terrain height from a coarse grid that is filled in as it's needed (the open world's terrain is slow to work out)
 function gh(sim, x, z) {
   const X = st(sim), c = sim.lim > 8000 ? 24 : 12, i = Math.round(x / c), j = Math.round(z / c), k = (i + 5000) * 10007 + j;
-  let h = X.hgt.get(k); if (h === undefined) { if (X.hgt.size > 40000) X.hgt.clear(); h = sim.terrain.h(i * c, j * c); X.hgt.set(k, h); }
+  let h = X.hgt.get(k); if (h === undefined) { if (X.hgt.size > 40000) X.hgt.clear(); h = sim.sceneKey === 'world' ? sim.hFast(i * c, j * c) : sim.terrain.h(i * c, j * c); X.hgt.set(k, h); }
   return h;
 }
 // is land in the way? {r: clear for radar and eyes, s: clear for sound under water}. Remembered for a second or so
