@@ -155,6 +155,7 @@ Naval.on('engine', (sim, e, B, dt) => {
     local(sim, e.b, D[0] * c - D[2] * s, D[1], D[2] * c + D[0] * s, d);
   }
   t = clamp(t, -1, 1); if (B.sid === sim.player && B.cfg) t = clamp(sim.engCfg(B, t), -1, 1); if (V.emp || (!V.ctl && !free)) t = 0;
+  e.ask = Math.abs(t);   // for the combustion engine turning it, if there is one
   let l = B.nL || 0; l += clamp(t - l, -dt * K.sp, dt * K.sp); if (Math.abs(l) < .001) l = 0; B.nL = l;
   // grip on the water
   let wet = 0, cav = 0, dep = -9;
@@ -168,6 +169,8 @@ Naval.on('engine', (sim, e, B, dt) => {
   B.nWet = wet; B.nCav = cav; B.nDep = dep;
   const va = (P.v[0] * d[0] + P.v[1] * d[1] + P.v[2] * d[2]) * sgn(l);
   let T = BT[B.t].T * l * (l < 0 ? K.back : 1) * wet * (1 - .25 * cav) * clamp(1 - va / K.v, 0, 1.2);
+  // on a combustion engine's shaft: the push that power makes (on top of its own motor's, unless it was ticked by hand)
+  if (e.iceB !== undefined && B.sid === sim.player) { const W = wet > 0 ? sim.propThrust(e, e.icePow || 0, va, 1) * (l < 0 ? K.back : 1) * (1 - .25 * cav) : 0; T = sgn(l) * (e.iceA ? sim.propBoth(T * sgn(l), W) : W); }
   if (K.row) { T *= stroke(V); }
   const loc = B.bt.mat === 'wood' ? LOCW : LOC, near = clamp(T, -loc, loc); e.nF = near; e.nT = T;
   if (T !== near) push(V, P.p, d[0] * (T - near), d[1] * (T - near), d[2] * (T - near));

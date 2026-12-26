@@ -643,7 +643,7 @@ body:has(#compassW:not([hidden])) #hint { top: 148px; }
       <p class="note">Target map: with a mortar or a seeker on your build, press <b>`</b> (or the Target map button) for a map of the ground round you. Tap a spot to aim at it, or a vehicle to follow it, even behind a hill: mortars lob their shells there at a steep arc (steeper if a hill is in the way), and a red marker shows it on screen.</p>
       <p class="note">Your own missiles: build one on a separator (rocket or jet, TNT, and a <b>Seeker</b> from Weapons) and let it go with <b>B</b> (or its own key in Configure, to fire them one at a time). Its motors stay off until then; once free it lights them, flies straight off the rail for a moment, then steers at your map target, or what you have locked, and blows up when it gets close.</p>
       <p class="note">Build: tap or click a face to add a block, right-click to remove, drag to orbit, pinch or wheel to zoom. Drag upward to swing the view under the floor and look at the bottom of your build (the floor turns see-through), to add or change landing gear and anything else underneath. <b>R</b> rotates parts (and picks the colour of neon). <b>Paint</b> colours blocks. Nose points to the FRONT arrow. Guns, lasers and other parts with a base sit on whichever face you put them on (the dark plate in the preview shows where the base goes), and point along their arrow.</p>
-      <p class="note">Engines: in <b>Power</b>, tap <b>Design engine</b> to make your own combustion engine (cylinders, bore, stroke, fuel injection, compression, turbo or supercharger, cam, redline, gearbox). Put it anywhere in a vehicle and it drives the motor wheels and tracks through an automatic gearbox: <b>W</b> goes, <b>S</b> brakes and then reverses. <b>⚙ Engine</b> (next to Garage) picks exactly which wheels, tracks, propellers and boat props each engine drives; props run on the throttle. Over-revving, knock and a lean mixture wear it out until it blows up; the Engine readout turns red when it's suffering.</p>
+      <p class="note">Engines: in <b>Power</b>, tap <b>Design engine</b> to make your own combustion engine (cylinders, bore, stroke, fuel injection, compression, turbo or supercharger, cam, redline, gearbox). Put it anywhere in a vehicle and it drives the motor wheels and tracks through an automatic gearbox: <b>W</b> goes, <b>S</b> brakes and then reverses. With no motor wheels it turns your propellers instead: plane props, ship's propellers, water jets and paddle wheels. More horsepower, more push. <b>⚙ Engine</b> (next to Garage) picks exactly what each engine drives. Over-revving, knock and a lean mixture wear it out until it blows up; the Engine readout turns red when it's suffering.</p>
       <p class="note">Jets: in <b>Power</b>, tap <b>Design jet</b> to make a turbojet, turbofan or ramjet: inlet size, pressure ratio, turbine temperature and blade material, bypass ratio and fan pressure, afterburner, nozzle and how fast it spools up. Throttle with <b>Shift/Ctrl</b> (or the slider); at full throttle the afterburner lights. Too hot for the blades and it melts; slam the throttle on a high-pressure engine and it can surge. A ramjet lights at about 250 km/h and only pushes hard near the speed of sound.</p>
       <p class="note">Shapes: the <b>Shapes</b> parts are slopes, long slopes, corners, slabs, panels, cylinders, cones, nose cones, spheres, pyramids, rounded edges, poles and tapers, in any of ten materials (pick one above the shapes). <b>R</b> turns a shape's tip through the six directions and <b>F</b> (or Roll) rolls it, 24 ways in all; the faint preview shows how it will sit. They weigh and float by their real volume, touch things only where they are solid (cars drive up slopes), and pointed or rounded faces make far less drag than flat ones.</p>
       <p class="note">Wings: in <b>Aero</b>, tap <b>Design wing</b>: airfoil family and thickness, sweep, taper, tips, incidence and washout, flaps (plain to double-slotted), slats, control surfaces and structure, with lift, drag-polar and drag-rise charts. Lay the panels side by side: span, area and aspect ratio come from your layout, and each panel is drawn as a real airfoil narrowing toward the tip. Press <b>0</b> for flaps.</p>
@@ -716,7 +716,7 @@ body:has(#compassW:not([hidden])) #hint { top: 148px; }
     <div><h3>What it drives</h3><p class="note" id="esSum"></p>
       <div class="row" style="flex-wrap:wrap;margin:6px 0"><button class="btn" id="esAll">All wheels</button><button class="btn" id="esNoW">No wheels</button><button class="btn" id="esProps">All props</button></div>
       <div id="esList"></div></div>
-    <p class="note">Tick parts here, or tap them on your build (tap another engine to switch to it). Wheels and tracks go through the gearbox: <b>W</b> to go, <b>S</b> to brake and reverse. Props follow the throttle (<b>Shift/Ctrl</b> or the slider) and run on the engine's power instead of their own motor. Motor wheels an engine doesn't drive just roll. With Mirror on, ticking a part ticks its twin on the other side too.</p>
+    <p class="note">Tick parts here, or tap them on your build (tap another engine to switch to it). Wheels and tracks go through the gearbox: <b>W</b> to go, <b>S</b> to brake and reverse. Props follow the throttle (<b>Shift/Ctrl</b> or the slider; <b>W</b> and <b>S</b> work too for ship's propellers). Leave the ticks alone on a build with no motor wheels and the engine adds its power to every propeller's own motor. Tick one yourself and it runs on the engine's power alone. Tick it on two engines and their power adds up. Motor wheels an engine doesn't drive just roll. With Mirror on, ticking a part ticks its twin on the other side too.</p>
   </section>
   <section id="eng" hidden aria-label="Engine designer">
     <div class="eHead"><h2 id="eTitle">Engine designer</h2><input type="text" id="eName" maxlength="24" aria-label="Engine name"><button class="btn" id="eClose">Close</button></div>
@@ -4924,7 +4924,7 @@ class Sim {
     }
     if (I.damp && fr && this.g > 0 && this.ionUp > 0) { const ff = Math.min(1.2, this.mass * this.g / this.ionUp); ux += ff * fr[1]; uy += ff * fr[4]; uz += ff * fr[7]; }
     for (const e of this.engines) {
-      if (e.ghost || e.iceB !== undefined || e.type === 'tjet') continue;   // props on a combustion engine take their speed from it; custom jets spool in jetFrame
+      if (e.ghost || (e.iceB !== undefined && !e.iceA && !Naval.engines[e.type]) || e.type === 'tjet') continue;   // props on a combustion engine's power alone take their speed from it; custom jets spool in jetFrame
       const B = blocks[e.b]; if (B.dead) { e.level = 0; continue; }
       // naval engines and computer-run ships set their own level (-1..1)
       { const nl = Naval.ask('engine', this, e, B, dt); if (nl !== undefined) { e.level = nl; continue; } }
@@ -5415,16 +5415,14 @@ class Sim {
       let T = e.T * e.level;
       // a naval engine works out its own thrust, and may turn d (the way it pushes)
       if (Naval.engines[e.type]) T = Naval.engines[e.type](this, e, B, d, h);
-      else if (e.iceB !== undefined) {
-        // driven by a combustion engine: thrust from the power it gets. Standing still a prop of disc area A makes about
-        // 0.7 (2 rho A)^(1/3) P^(2/3) (momentum theory, less losses); moving, about 0.8 P / v
-        const P = e.icePow || 0; this.blockVel(e.b, v); const va = Math.max(1, v[0] * d[0] + v[1] * d[1] + v[2] * d[2]);
+      else if (e.iceB !== undefined && !e.iceA) {
+        // driven by a combustion engine: thrust from the power it gets
+        const P = e.icePow || 0; this.blockVel(e.b, v); const va = v[0] * d[0] + v[1] * d[1] + v[2] * d[2];
         if (e.type === 'marine') {
-          const f = e.bite || 0;
-          T = P > 0 && f > 0 ? Math.min(.6 * Math.cbrt(2 * this.rhoW * PROP_A.marine) * Math.pow(P, 2 / 3), .6 * P / va) : 0;
+          const f = e.bite || 0; T = f > 0 ? this.propThrust(e, P, va, rr) : 0;
           if (f > 0 && e.level > .2 && Math.random() < .3 * e.level) { const c = this.bc, o = e.b * 3; this.puff(c[o] - d[0], Math.max(c[o + 1], this.water), c[o + 2] - d[2], 'splash', -d[0] * 3 + (Math.random() - .5), 1 + Math.random(), -d[2] * 3 + (Math.random() - .5), .35, .6); }
         } else if (e.type === 'crotor') T = this.rotorT(e, P, rr, h);
-        else T = P > 0 && rr > 0 ? Math.min(.7 * Math.cbrt(2 * 1.225 * rr * (e.big ? 8 : PROP_A.prop)) * Math.pow(P, 2 / 3), .8 * P / va) : 0;
+        else T = this.propThrust(e, P, va, rr);
       }
       else if (e.type === 'tjet') { this.blockVel(e.b, v); T = this.airJet(e, B, 0, rr, h, v[0] * d[0] + v[1] * d[1] + v[2] * d[2]); }
       else if (e.type === 'prop') { this.blockVel(e.b, v); const va = v[0] * d[0] + v[1] * d[1] + v[2] * d[2]; T *= Math.max(0, 1 - va / (e.big ? 140 : 125)) * rr; }
@@ -5453,6 +5451,8 @@ class Sim {
         const m = (e.dry + e.fuel) / 8;
         for (let q = 0; q < 8; q++) { const i = B.n[q]; this.nm[i] = m; this.nim[i] = 1 / m; }
       }
+      // helped by a combustion engine: its power goes in with the prop's own motor (sea parts did this above)
+      if (e.iceA && e.icePow > 0 && !Naval.engines[e.type]) { this.blockVel(e.b, v); if (e.type !== 'marine' || e.bite > 0) T = this.propBoth(T, this.propThrust(e, e.icePow, v[0] * d[0] + v[1] * d[1] + v[2] * d[2], rr)); }
       if (this.ph) T = PHYS.thrust(this, e, B, T, d, h);
       e.thrust = T;
       // a big jet would tear its own block off: past JET_LOCAL the rest of the push is shared over the whole vehicle,
@@ -6359,7 +6359,7 @@ const BT = {
   gear:     {n: 'Landing gear', cat: 2, mat: 'alu',   m: 55,  vol: .3,  tile: 21, gear: 1, col: '#d8dde2', d: 'A sprung wheel on a leg under the block, for take-off and landing. It steers if it is ahead of the middle of the plane, Space brakes, O folds it up into the block and back down.'},
   winch:    {n: 'Winch',        cat: 3, mat: 'steel', m: 70,  vol: .15, tile: 27, winch: 1, dir: 1, col: '#e0a82e', d: 'Fires a hook along its arrow that grabs whatever it hits. Unbreakable: the rope never snaps (it slips if pulled too hard) and the winch can\'t be broken off. U fires or lets go, N reels in, M lets out.'},
   // keep new types at the end: share codes and the network refer to types by their position in this list
-  ice:      {n: 'Combustion engine', cat: 1, mat: 'steel', m: 150, vol: .25, tile: 12, ice: 1, dir: 1, col: '#7d8590', d: 'Your own engine from the Engine designer. It drives the motor wheels and tracks through an automatic gearbox: W to go, S brakes and then reverses. The arrow is the front of the engine.'},
+  ice:      {n: 'Combustion engine', cat: 1, mat: 'steel', m: 150, vol: .25, tile: 12, ice: 1, dir: 1, col: '#7d8590', d: 'Your own engine from the Engine designer. It drives the motor wheels and tracks through an automatic gearbox: W to go, S brakes and then reverses. No motor wheels? It turns your propellers. The arrow is the front of the engine.'},
   tjet:     {n: 'Custom jet', cat: 1, mat: 'titan', m: 300, vol: .3, tile: 14, tjet: 1, eng: 'tjet', T: 0, dir: 1, col: '#6c7480', d: 'Your own jet from the Jet designer. Throttle with Shift/Ctrl (or the slider); at full throttle an afterburner lights if it has one. Thrust goes along the arrow.'},
   cwheel:   {n: 'Custom wheel', cat: 1, wheel: 1, cwheel: 1, m: 40, vol: .6, tile: 11, col: '#1d2125', d: 'Your own wheel from the Wheel designer: tyre, suspension, steering and brakes. Mounts to a side neighbour like any wheel.'},
   // ---------- more blocks in every category, the wing and gun designers' parts, and shapes (added at the end, see above) ----------
@@ -9032,7 +9032,12 @@ const ICE = (() => {
 // ---------- in the simulation: gearbox, clutch, boost, damage, and what each engine drives ----------
 // Each placed engine drives a list of parts (its Engine settings): wheels and tracks through the gearbox, propellers and
 // boat props directly. With no list it drives every motor wheel and track, as before.
-const PROP_A = {prop: 2.5, marine: .28};
+// With no list and no driven wheels, an engine turns every propeller on the build (iceA), adding its power to that of
+// each one's own motor, so an engine can only help. Ticking a propeller puts it on the engine's power alone. Several engines
+// can share a propeller: what they make adds up.
+// PROP_A: the parts a shaft can turn, and each one's disc area in m² (sea parts: bite is how much is under water).
+const PROP_A = {prop: 2.5, bigprop: 8, marine: .28, crotor: 0, screw: 1.13, bigscrew: 7.07, pumpjet: .64, waterjet: .28, azipod: .79, paddle: 1.5};
+const shaftPart = t => PROP_A[t] !== undefined;
 // traction control tuning: below TC_V0 m/s, slip is judged against TC_V0 (a launch can't be held to a % of nothing);
 // KI, KP: how fast it takes power away and gives it back
 // TC_STD: the standard wheels' rubber points creep a good deal under power even when they grip, so for them it only
@@ -9044,14 +9049,17 @@ Object.assign(Sim.prototype, {
     this.iceLinked = true;
     const B = this.blocks, wheelAt = new Map(), propAt = new Map();
     for (const w of this.wheels) wheelAt.set(w.sid + ':' + w.gi + ',' + w.gj + ',' + w.gk, w);
-    for (const e of this.engines) if (!e.ghost && (e.type === 'prop' || e.type === 'marine' || e.type === 'crotor')) { const P = B[e.b]; propAt.set(P.sid + ':' + P.gi + ',' + P.gj + ',' + P.gk, e); }
+    for (const e of this.engines) if (!e.ghost && shaftPart(B[e.b].t)) { const P = B[e.b]; propAt.set(P.sid + ':' + P.gi + ',' + P.gj + ',' + P.gk, e); }
     for (const b of this.ices) {
       const E = B[b].ice, sid = B[b].sid;
       E.wAll = []; E.pAll = [];
       if (E.lk) for (const k of E.lk) {
         const w = wheelAt.get(sid + ':' + k); if (w) E.wAll.push(w);
-        const p = propAt.get(sid + ':' + k); if (p && p.iceB === undefined) { E.pAll.push(p); p.iceB = b; }
-      } else E.wAll = this.wheels.filter(w => w.sid === sid && w.motor);
+        const p = propAt.get(sid + ':' + k); if (p) { E.pAll.push(p); p.iceB = b; p.iceA = false; }
+      } else {
+        E.wAll = this.wheels.filter(w => w.sid === sid && w.motor);
+        if (!E.wAll.length && sid === this.player) for (const p of propAt.values()) if (B[p.b].sid === sid) { E.pAll.push(p); if (p.iceB === undefined) { p.iceB = b; p.iceA = p.type !== 'crotor'; } }
+      }
       for (const w of E.wAll) w.iceLinked = true;
     }
   },
@@ -9073,19 +9081,41 @@ Object.assign(Sim.prototype, {
   // how hard a prop can bite: air density at its height, or how much of a boat prop is under water
   propBite(p) {
     const B = this.blocks[p.b];
+    if (Naval.engines[p.type]) return B.nWet || 0;
     if (p.type === 'marine') { let f = 0; for (let q = 0; q < 8; q++) { const dd = this.seaAt(this.px[B.n[q]], this.pz[B.n[q]]) - this.py[B.n[q]]; f += dd >= .45 ? 1 : dd <= -.05 ? 0 : (dd + .05) / .5; } return f / 8; }
     return this.rho / 1.225 * Math.exp(-Math.max(0, this.bc[p.b * 3 + 1]) / 8500);
   },
+  // how hard a prop is asked to turn: sea parts work that out from the helm and throttle (e.ask), the rest follow the throttle
+  propAsk(p) { return Naval.engines[p.type] ? p.ask || 0 : p.iceA ? p.level : this.empT > 0 ? 0 : this.input.throttle; },
+  // its part of the shaft's power. A sea part eases in and out of it as it spools, and one that isn't turning takes none
+  propShare(p) { return Math.max(.03, p.bite) * (Naval.engines[p.type] ? Math.pow(Math.abs(this.blocks[p.b].nL || 0), 1.5) : 1); },
+  // thrust (N) from P watts on the shaft. Standing still, a prop of disc area A makes about k (2 rho A)^(1/3) P^(2/3)
+  // (momentum theory, less losses: k is .7 in air, .6 in water); moving, about .8 P / v (.6 in water)
+  propThrust(p, P, va, rr) {
+    const A = PROP_A[this.blocks[p.b].t], sea = p.type === 'marine' || !!Naval.engines[p.type]; if (!(P > 0) || (!sea && !(rr > 0))) return 0;
+    const k = sea ? .6 : .7; va = Math.max(1, va);
+    return Math.min(k * Math.cbrt(2 * (sea ? this.rhoW : 1.225 * rr) * A) * Math.pow(P, 2 / 3), (sea ? .6 : .8) * P / va);
+  },
+  // two thrusts from one propeller, its own motor's and the engine's: the powers add up, and thrust goes as P^(2/3)
+  propBoth(a, b) { return b > 0 ? Math.pow(Math.pow(Math.max(0, a), 1.5) + Math.pow(b, 1.5), 2 / 3) : a; },
+  // once the engines have run: props on an engine's power alone turn at its speed, and wind down when nothing drives them
+  propSpin(dt) {
+    for (const b of this.ices) for (const p of this.blocks[b].ice.pAll || []) {
+      if (p.iceA || p.iceT === this.time || Naval.engines[p.type]) continue; p.iceT = this.time;
+      p.level = p.iceLv >= 0 ? p.iceLv : Math.max(0, p.level - dt);
+    }
+  },
   iceFrame(dt) {
     this.iceSetup();
+    for (const b of this.ices) for (const p of this.blocks[b].ice.pAll) { p.icePow = 0; p.iceLv = -1; }
     const I = this.input, B = this.blocks;
     this.iceBrake = 0; this.iceHud = null;
     // engines that are blown, gone or knocked off: their rpm winds down and their props stop
     for (const b of this.ices) {
       const E = B[b].ice;
-      if (B[b].dead || E.blown || B[b].sid !== this.player) { E.rpm = Math.max(0, E.rpm - dt * 3000); E.thr = 0; for (const p of E.pAll || []) { p.icePow = 0; p.level = Math.max(0, p.level - dt); } }
+      if (B[b].dead || E.blown || B[b].sid !== this.player) { E.rpm = Math.max(0, E.rpm - dt * 3000); E.thr = 0; }
     }
-    if (!this.iceBuilt) return;
+    if (!this.iceBuilt) { this.propSpin(dt); return; }
     const fr = this.frame, v = this.vel, fwd = fr ? v[0] * fr[0] + v[1] * fr[1] + v[2] * fr[2] : 0;
     this.fwdV = fwd;
     const tracks = this.iceW.some(w => w.track);
@@ -9099,10 +9129,9 @@ Object.assign(Sim.prototype, {
     if (manual) this.iceBrake = Math.max(0, -pedal);
     else if (pedal < -.05) { if (fwd > 1.5) this.iceBrake = -pedal; else dir = -1; }
     else if (pedal > .05) { if (fwd < -1.5) this.iceBrake = pedal; else dir = 1; }
-    const air = this.empT > 0 ? 0 : I.throttle;   // props follow the throttle (Shift/Ctrl), like a plane
     for (const b of this.iceL) {
       const E = B[b].ice, d = E.d, e = E.e, hasW = E.wl.length > 0, hasP = E.pl.length > 0;
-      if (!d.fires || E.blown) { E.thr = 0; E.thrW = 0; for (const p of E.pl) { p.icePow = 0; p.level = 0; } continue; }
+      if (!d.fires || E.blown) { E.thr = 0; E.thrW = 0; continue; }
       let omAbs = 0, rW = 0; for (const w of E.wl) { omAbs += Math.abs(w.om); rW += w.Rr || WHEEL.R; }
       omAbs /= Math.max(1, E.wl.length); rW = rW / Math.max(1, E.wl.length) || WHEEL.R;
       let thrW = 0;
@@ -9126,7 +9155,7 @@ Object.assign(Sim.prototype, {
         if (E.tcF < .95) E.tcAct = .3;
       } else E.tcF = 1;
       E.tcAct = Math.max(0, E.tcAct - dt);
-      const thr = hasP ? Math.max(thrW, air) : thrW;
+      let thr = thrW; for (const p of E.pl) thr = Math.max(thr, this.propAsk(p));   // air props follow the throttle (Shift/Ctrl), like a plane; sea ones W and S too
       E.thrW = thrW; E.thr = thr;
       // automatic gearbox: decides from road speed, so wheelspin bounces off the limiter instead of upshifting
       E.shiftT = Math.max(0, E.shiftT - dt); E.since += dt;
@@ -9153,7 +9182,7 @@ Object.assign(Sim.prototype, {
       // peak-power rpm (less in thin air, almost nothing when a boat prop is out of the water)
       E.propQ = 0;
       if (hasP) {
-        let bite = 0; for (const p of E.pl) { p.bite = this.propBite(p); bite += Math.max(.03, p.bite); }
+        let bite = 0, share = 0; for (const p of E.pl) { p.bite = this.propBite(p); bite += Math.max(.03, p.bite); share += this.propShare(p); }
         bite /= E.pl.length; E.bite = bite;
         const load = rpm => d.peakP * Math.pow(rpm / d.rpmP, 3) * bite;
         if (!hasW || !E.engaged) {
@@ -9166,7 +9195,7 @@ Object.assign(Sim.prototype, {
         }
         const P = load(E.rpm), om = Math.max(10, E.rpm * Math.PI / 30);
         E.propQ = P / om;
-        for (const p of E.pl) { p.icePow = P * Math.max(.03, p.bite) / (bite * E.pl.length); p.level = Math.min(1, E.rpm / e.red); }
+        for (const p of E.pl) { if (share > 0) p.icePow += P * this.propShare(p) / share; p.iceLv = Math.max(p.iceLv, Math.min(1, E.rpm / e.red)); }
       }
       // damage: over-revving, valve float, knock, lean burn, a diesel drowning in fuel
       const load = thr * Math.min(1, E.rpm / Math.max(1, d.rpmT)); E.load = load;
@@ -9182,7 +9211,6 @@ Object.assign(Sim.prototype, {
       const c = this.bc, o = b * 3;
       if (E.hp <= 0 && !E.blown) {
         E.blown = true; E.hp = 0; E.thr = 0;
-        for (const p of E.pl) { p.icePow = 0; p.level = 0; }
         this.explode(c[o], c[o + 1] + .3, c[o + 2], 2.2, 9);
         for (let k = 0; k < 8; k++) this.puff(c[o], c[o + 1] + .5, c[o + 2], 'soot', (Math.random() - .5) * 2, 1 + Math.random() * 2, (Math.random() - .5) * 2, 1, 2.5);
         this.events.push({t: 'iceblow', why: E.why || 'it gave up', name: e.name});
@@ -9201,6 +9229,7 @@ Object.assign(Sim.prototype, {
         this.events.push({t: 'backfire', x: c[o], y: c[o + 1], z: c[o + 2]});
       }
     }
+    this.propSpin(dt);
     // what the HUD shows: the first engine
     if (!this.iceL.length) return;
     const E0 = B[this.iceL[0]].ice;
@@ -16698,6 +16727,7 @@ Naval.on('engine', (sim, e, B, dt) => {
     local(sim, e.b, D[0] * c - D[2] * s, D[1], D[2] * c + D[0] * s, d);
   }
   t = clamp(t, -1, 1); if (B.sid === sim.player && B.cfg) t = clamp(sim.engCfg(B, t), -1, 1); if (V.emp || (!V.ctl && !free)) t = 0;
+  e.ask = Math.abs(t);   // for the combustion engine turning it, if there is one
   let l = B.nL || 0; l += clamp(t - l, -dt * K.sp, dt * K.sp); if (Math.abs(l) < .001) l = 0; B.nL = l;
   // grip on the water
   let wet = 0, cav = 0, dep = -9;
@@ -16711,6 +16741,8 @@ Naval.on('engine', (sim, e, B, dt) => {
   B.nWet = wet; B.nCav = cav; B.nDep = dep;
   const va = (P.v[0] * d[0] + P.v[1] * d[1] + P.v[2] * d[2]) * sgn(l);
   let T = BT[B.t].T * l * (l < 0 ? K.back : 1) * wet * (1 - .25 * cav) * clamp(1 - va / K.v, 0, 1.2);
+  // on a combustion engine's shaft: the push that power makes (on top of its own motor's, unless it was ticked by hand)
+  if (e.iceB !== undefined && B.sid === sim.player) { const W = wet > 0 ? sim.propThrust(e, e.icePow || 0, va, 1) * (l < 0 ? K.back : 1) * (1 - .25 * cav) : 0; T = sgn(l) * (e.iceA ? sim.propBoth(T * sgn(l), W) : W); }
   if (K.row) { T *= stroke(V); }
   const loc = B.bt.mat === 'wood' ? LOCW : LOC, near = clamp(T, -loc, loc); e.nF = near; e.nT = T;
   if (T !== near) push(V, P.p, d[0] * (T - near), d[1] * (T - near), d[2] * (T - near));
@@ -23684,7 +23716,7 @@ Naval.models.hatch = (o, B, kit) => {
     snapCam(); updateActs();
     Net.attach(app.sim); Race.reset(app.sim, app.scene); World.attach(app.scene === 'world' ? app.sim : null); Mini.show(true);
     if (app.sim.ices.length && !app.sim.iceLinked) app.sim.iceLink();
-    if (app.sim.ices.length && !app.sim.wheels.some(w => w.motor && w.sid === app.sim.player) && !app.sim.engines.some(e => e.iceB !== undefined)) toast('Your engine has nothing to drive: add motor wheels or tracks.');
+    if (app.sim.ices.length && !app.sim.wheels.some(w => w.motor && w.sid === app.sim.player) && !app.sim.engines.some(e => e.iceB !== undefined)) toast('Your engine has nothing to drive: add motor wheels, tracks or a propeller.');
     { const lone = app.sim.engines.filter(e => e.type === 'crotor' && e.rx && e.rx.e.drive === 0 && e.iceB === undefined); if (lone.length) toast('Your ' + lone[0].rx.e.name + ' is engine-driven but no engine drives it: add a combustion engine and tick the rotor in ⚙ Engine.'); }
     Fight.attach(app.sim); Replay.attach(app.sim); Derby.attach(app.sim);
   }
@@ -24280,14 +24312,14 @@ Naval.models.hatch = (o, B, kit) => {
   }
 
   // ---------- engine settings: what each placed engine drives ----------
-  const linkable = c => !!c && (!!BT[c.t].wheel || c.t === 'prop' || c.t === 'bigprop' || c.t === 'marine' || c.t === 'crotor');
+  const linkable = c => !!c && (!!BT[c.t].wheel || shaftPart(c.t));
   const keyOf = c => c.i + ',' + c.j + ',' + c.k;
   const engSetOpen = () => !$('engset').hidden;
   function iceCells() { return cellsArr().filter(c => c.t === 'ice').sort((a, b) => b.i - a.i || a.k - b.k || b.j - a.j); }
-  // with no list an engine drives every motor wheel and track
+  // with no list an engine drives every motor wheel and track, or every propeller if there are none of those
   function linksOf(E) {
     if (E.lk) return new Set(E.lk.filter(k => linkable(app.cells.get(k))));
-    return new Set(cellsArr().filter(drivenCell).map(keyOf));
+    const L = cellsArr(), W = L.filter(drivenCell); return new Set((W.length ? W : L.filter(c => shaftPart(c.t))).map(keyOf));
   }
   // "front left", "rear right 2 of 3": where a part is on the build
   function partPlace(c, all) {
@@ -24354,10 +24386,10 @@ Naval.models.hatch = (o, B, kit) => {
     // what it drives
     const on = linksOf(E), parts = cellsArr().filter(linkable).sort((a, b) => (BT[a.t].wheel ? 0 : 1) - (BT[b.t].wheel ? 0 : 1) || b.i - a.i || a.k - b.k);
     const box = $('esList'); box.innerHTML = '';
-    if (!parts.length) box.innerHTML = '<p class="empty">Nothing to drive yet. Add motor wheels, wheels, tracks, propellers or boat props, then tick them here.</p>';
+    if (!parts.length) box.innerHTML = '<p class="empty">Nothing to drive yet. Add motor wheels, wheels, tracks, propellers or water jets, then tick them here.</p>';
     let lastGroup = '';
     for (const c of parts) {
-      const grp = BT[c.t].wheel ? 'Wheels and tracks (W/S, through the gearbox)' : 'Propellers, boat props and rotors (throttle)';
+      const grp = BT[c.t].wheel ? 'Wheels and tracks (W/S, through the gearbox)' : 'Propellers, water jets and rotors (throttle)';
       if (grp !== lastGroup) { const h = document.createElement('small'); h.className = 'lgrp'; h.textContent = grp; box.appendChild(h); lastGroup = grp; }
       const k = keyOf(c), row = document.createElement('label'); row.className = 'lrow' + (k === app.esHi ? ' hi' : '');
       const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = on.has(k); cb.onchange = () => toggleLink(k);
@@ -24367,7 +24399,7 @@ Naval.models.hatch = (o, B, kit) => {
       box.appendChild(row);
     }
     const nW = [...on].filter(k => BT[app.cells.get(k).t].wheel).length, nP = on.size - nW;
-    $('esSum').textContent = !on.size ? 'This engine drives nothing yet: tick something below.' : 'Drives ' + [nW ? nW + (nW === 1 ? ' wheel' : ' wheels') : '', nP ? nP + (nP === 1 ? ' prop' : ' props') : ''].filter(Boolean).join(' and ') + (E.lk ? '' : ' (all motor wheels and tracks)') + '.';
+    $('esSum').textContent = !on.size ? 'This engine drives nothing yet: tick something below.' : 'Drives ' + [nW ? nW + (nW === 1 ? ' wheel' : ' wheels') : '', nP ? nP + (nP === 1 ? ' prop' : ' props') : ''].filter(Boolean).join(' and ') + (E.lk ? '' : nW ? ' (all motor wheels and tracks)' : ' (all of them, on top of their own motors)') + '.';
     $('esSum').className = 'note' + (on.size ? '' : ' warnt');
     engMarks(); syncUI();
   }
@@ -24376,7 +24408,7 @@ Naval.models.hatch = (o, B, kit) => {
     const k = hit.i + ',' + hit.j + ',' + hit.k, c = app.cells.get(k); if (!c) return;
     if (c.t === 'ice') { app.esKey = k; app.esHi = null; renderEngSet(); }
     else if (linkable(c)) toggleLink(k);
-    else toast('Tap a wheel, track, propeller or boat prop to connect it (or an engine to pick it).');
+    else toast('Tap a wheel, track, propeller or water jet to connect it (or an engine to pick it).');
   }
 
   // ---------- builder editing ----------
@@ -24752,7 +24784,7 @@ Naval.models.hatch = (o, B, kit) => {
     $('esClose').onclick = closeEngSet;
     $('esAll').onclick = () => { const E = app.cells.get(app.esKey); if (E) setLinks(E, new Set([...linksOf(E)].concat(cellsArr().filter(c => BT[c.t].wheel).map(keyOf)))); };
     $('esNoW').onclick = () => { const E = app.cells.get(app.esKey); if (E) setLinks(E, new Set([...linksOf(E)].filter(k => !BT[app.cells.get(k).t].wheel))); };
-    $('esProps').onclick = () => { const E = app.cells.get(app.esKey); if (E) setLinks(E, new Set([...linksOf(E)].concat(cellsArr().filter(c => c.t === 'prop' || c.t === 'bigprop' || c.t === 'marine' || c.t === 'crotor').map(keyOf)))); };
+    $('esProps').onclick = () => { const E = app.cells.get(app.esKey); if (E) setLinks(E, new Set([...linksOf(E)].concat(cellsArr().filter(c => shaftPart(c.t)).map(keyOf)))); };
     $('esDesign').onchange = () => {
       const E = app.cells.get(app.esKey), x = engines()[+$('esDesign').value]; $('esDesign').value = '';
       if (!E || !x) return; pushHist(); E.e = ICE.clean(x); changed(); renderEngSet(); toast('This engine is now a ' + x.name);
