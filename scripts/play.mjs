@@ -1,5 +1,5 @@
 // Plays the game in headless Chrome for testing: loads a page file, runs a script of steps in it, saves screenshots.
-//   node scripts/play.mjs steps.js [page.html]     (page: default game/index.html; PLAY_QUERY='?room=x' adds to its address)
+//   node scripts/play.mjs steps.js [page.html]     (page: default game/index.html; PLAY_QUERY='?room=x' adds to its address, PLAY_GPU=1 uses the real graphics card, for speed)
 // steps.js exports an async function (default) given {ev, shot, wait, log}:
 //   ev(code)          evaluate JavaScript in the page and return its value (await allowed; use window.__ww)
 //   shot(file, [w,h]) save a PNG of the page
@@ -45,8 +45,8 @@ const server = createServer(async (q, r) => {
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 const url = `http://127.0.0.1:${server.address().port}/`;
 const prof = await mkdtemp(path.join(os.tmpdir(), 'wwplay-'));
-const chrome = spawn('google-chrome', ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + prof, '--no-first-run', '--no-default-browser-check', '--mute-audio',
-  '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--window-size=1280,760', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', 'about:blank'], {stdio: ['ignore', 'ignore', 'pipe']});
+const chrome = spawn('google-chrome', ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + prof, '--no-first-run', '--no-default-browser-check', '--mute-audio', '--autoplay-policy=no-user-gesture-required',
+  ...(process.env.PLAY_GPU ? ['--use-angle=gl-egl', '--enable-gpu', '--disable-gpu-vsync', '--disable-frame-rate-limit'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']), '--ignore-gpu-blocklist', '--window-size=1280,760', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', 'about:blank'], {stdio: ['ignore', 'ignore', 'pipe']});
 let ws, id = 0; const pend = new Map(), errs = [];
 const done = async code => { try { chrome.kill('SIGKILL'); } catch (e) {} server.close(); await new Promise(r => setTimeout(r, 200)); await rm(prof, {recursive: true, force: true}).catch(() => {}); await rm(slot, {recursive: true, force: true}); process.exit(code); };
 const guard = setTimeout(() => { console.error('play: gave up after 5 minutes'); done(3); }, 5 * 60e3); guard.unref();

@@ -56,12 +56,19 @@ function starField(n) {
 }
 const stars = starField(5200); view.scene.add(stars);
 // ---------- clouds and sun glow over the flat maps (the open world has its own) ----------
-const cu = {uT: {value: 0}, uSun: {value: view.sunDir}, uCov: {value: .4}, uLit: {value: new THREE.Color(1, 1, 1)}, uDark: {value: new THREE.Color(.5, .55, .62)}, uGlow: {value: new THREE.Color(1, .8, .5)}, uW: {value: new THREE.Vector2()}, uK: {value: 1}, uG: {value: 1}};
-const dome = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), new THREE.ShaderMaterial({defines: {OCT: oct() - 1}, transparent: true, depthWrite: false, side: THREE.BackSide, uniforms: cu,
+// cloud noise comes from one small tiling picture made here, not worked out for every pixel: that's what keeps it cheap
+const nT = (() => { const N = 256, d = new Uint8Array(N * N * 4), G = {}; let sd = 11; const r = () => (sd = sd * 16807 % 2147483647) / 2147483647;
+  for (const P of [32, 64]) G[P] = Float32Array.from({length: P * P}, r);
+  const at = (x, y, P) => { const g = G[P], u = x * P / N, v = y * P / N, i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j, p = a * a * (3 - 2 * a), q = b * b * (3 - 2 * b), k = (m, n) => g[(n % P) * P + m % P]; return (k(i, j) * (1 - p) + k(i + 1, j) * p) * (1 - q) + (k(i, j + 1) * (1 - p) + k(i + 1, j + 1) * p) * q; };
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const o = (y * N + x) * 4; d[o] = 255 * (at(x, y, 32) * .667 + at(x, y, 64) * .333); d[o + 1] = 255 * at((x + 97) % N, (y + 41) % N, 32); d[o + 3] = 255; }
+  const t = new THREE.DataTexture(d, N, N, THREE.RGBAFormat); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true; return t; })();
+const cu = {uN: {value: nT}, uT: {value: 0}, uSun: {value: view.sunDir}, uCov: {value: .4}, uLit: {value: new THREE.Color(1, 1, 1)}, uDark: {value: new THREE.Color(.5, .55, .62)}, uGlow: {value: new THREE.Color(1, .8, .5)}, uW: {value: new THREE.Vector2()}, uK: {value: 1}, uG: {value: 1}};
+const dome = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), new THREE.ShaderMaterial({transparent: true, depthWrite: false, side: THREE.BackSide, uniforms: cu,
   vertexShader: 'varying vec3 vD; void main() { vD = position; vec4 p = projectionMatrix * mat4(mat3(viewMatrix)) * vec4(position, 1.); gl_Position = p.xyww; gl_Position.z = p.w * .9999; }',
-  fragmentShader: NOISE + `uniform float uT, uCov, uK, uG; uniform vec3 uSun, uLit, uDark, uGlow; uniform vec2 uW; varying vec3 vD;
+  fragmentShader: `uniform sampler2D uN; float cf(vec2 p) { p /= 32.; float w = texture2D(uN, p * .6).g; vec2 q = p + w * .034; return texture2D(uN, q).r * .53 + texture2D(uN, q * 4.1 + .3).r * .3 + texture2D(uN, q * 16.7 + .7).r * .17; }
+uniform float uT, uCov, uK, uG; uniform vec3 uSun, uLit, uDark, uGlow; uniform vec2 uW; varying vec3 vD;
 void main() { vec3 d = normalize(vD); float s = max(dot(d, uSun), 0.); vec3 c = uGlow * (pow(s, 9.) * .16 + pow(s, 90.) * .4 + pow(s, 900.) * .5) * uG; float a = 0.;
-  if (d.y > .015) { vec2 p = d.xz / (d.y + .13) * 1.35 + uW; float e = 1. - uCov, w = fbm(vec3(p, uT * .008) + fbm(vec3(p * .6, 3.)) * .9), k = smoothstep(e, e + .2, w); vec2 q = p + uSun.xz * .16; float w2 = fbm(vec3(q, uT * .008) + fbm(vec3(q * .6, 3.)) * .9);
+  if (d.y > .015) { vec2 p = d.xz / (d.y + .13) * 1.35 + uW; float e = 1. - uCov, w = cf(p), k = smoothstep(e, e + .2, w), w2 = cf(p + uSun.xz * .16);
     float sh = clamp(.62 + (w - w2) * 3.2 - k * .22, 0., 1.); vec3 cc = mix(uDark, uLit, sh) + uGlow * pow(s, 14.) * .35 * (1. - k * .6) * uG; a = k * smoothstep(.015, .16, d.y) * uK; c = mix(c, cc, a); }
   gl_FragColor = vec4(c, max(a, min(1., max(c.r, max(c.g, c.b))) * .7));
   #include <tonemapping_fragment>
@@ -96,7 +103,7 @@ Naval.on('view', (v, s, dt) => {
   dome.visible = run && !v.space && !pl && !sc.world && !v._under && v.quality !== 'superlow';
   if (!dome.visible) return;
   cu.uT.value = T; const w = s && s.wind || [0, 0, 0]; cu.uW.value.x += dt * (.004 + w[0] * .0009); cu.uW.value.y += dt * w[2] * .0009;
-  const cov = {clear: .5, rain: .74, storm: .82, snow: .7}[wx] || .5; cu.uCov.value += (cov - cu.uCov.value) * Math.min(1, dt * .7 || 1); cu.uG.value = wx === 'clear' ? 1 - nk * .8 : .12; cu.uK.value = .94;
+  const cov = {clear: .49, rain: .72, storm: .8, snow: .68}[wx] || .49; cu.uCov.value += (cov - cu.uCov.value) * Math.min(1, dt * .7 || 1); cu.uG.value = wx === 'clear' ? 1 - nk * .8 : .12; cu.uK.value = .94;
   const f = v.scene.fog ? v.scene.fog.color : new THREE.Color(1, 1, 1), sn = v.sun.color, br = Math.min(1.25, v.sun.intensity * .72);
   cu.uLit.value.copy(sn).multiplyScalar(wx === 'clear' ? .25 + br * .8 : .42 * (1 - nk * .8)).lerp(f, .15); cu.uDark.value.copy(f).multiplyScalar(wx === 'clear' ? .62 : .4); cu.uGlow.value.copy(sn);
 });

@@ -8,12 +8,12 @@ const ROOM = {   // [low-pass Hz, echo amount, echo length s]
   moon: [420, 0, 1], orbit: [380, 0, 1], leo: [380, 0, 1], deep: [380, 0, 1],
 };
 let rig = null, key = '';
+// The naval code already runs everything through its own chain (for sounds under water): these go in front of it, once it's there.
 function build(S) {
-  const c = S.ctx, lp = c.createBiquadFilter(), dry = c.createGain(), wet = c.createGain(), conv = c.createConvolver(), comp = c.createDynamicsCompressor();
-  lp.type = 'lowpass'; lp.frequency.value = 16000; lp.Q.value = .5; wet.gain.value = 0;
-  // the master used to go to the game's own compressor: send it through ours instead, with the filter and echo first
-  S.master.disconnect(); S.master.connect(lp); lp.connect(dry); lp.connect(conv); conv.connect(wet); dry.connect(comp); wet.connect(comp); comp.connect(c.destination);
-  rig = {c, lp, wet, conv, len: 0};
+  const c = S.ctx, lp = c.createBiquadFilter(), lp2 = c.createBiquadFilter(), dry = c.createGain(), wet = c.createGain(), conv = c.createConvolver();
+  for (const f of [lp, lp2]) { f.type = 'lowpass'; f.frequency.value = 16000; f.Q.value = .5; } wet.gain.value = 0;
+  S.master.disconnect(); S.master.connect(lp); lp.connect(lp2); lp2.connect(dry); lp2.connect(conv); conv.connect(wet); dry.connect(Naval.soundIn); wet.connect(Naval.soundIn);
+  rig = {c, lp, lp2, dry, wet, conv, len: 0};
 }
 function impulse(len) {
   const c = rig.c, n = Math.max(1, c.sampleRate * len | 0), b = c.createBuffer(2, n, c.sampleRate);
@@ -21,7 +21,7 @@ function impulse(len) {
   return b;
 }
 Naval.on('view', (view, sim) => {
-  const S = W.Sound; if (!S || !S.ctx || !S.master) return;
+  const S = W.Sound; if (!S || !S.ctx || !S.master || !Naval.soundIn) return;
   if (!rig) { try { build(S); } catch (e) { rig = false; } }
   if (!rig) return;
   const k = app.mode === 'run' ? app.scene : 'flat';
@@ -30,8 +30,8 @@ Naval.on('view', (view, sim) => {
   const kk = under ? k + ':under' : k;
   if (kk === key) return; key = kk;
   const r = ROOM[k] || ROOM.proving, t = rig.c.currentTime;
-  rig.lp.frequency.setTargetAtTime(under ? 16000 : r[0], t, .25);
+  for (const f of [rig.lp, rig.lp2]) f.frequency.setTargetAtTime(under ? 16000 : r[0], t, .25);
   rig.wet.gain.setTargetAtTime(under ? 0 : r[1], t, .4);
   if (r[1] > 0 && Math.abs(r[2] - rig.len) > .05) { rig.len = r[2]; rig.conv.buffer = impulse(r[2]); }
 });
-UP.room = () => [key, rig ? Math.round(rig.lp.frequency.value) : null];
+UP.room = () => ({key, rig});
