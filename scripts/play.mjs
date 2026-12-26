@@ -1,5 +1,5 @@
 // Plays the game in headless Chrome for testing: loads a page file, runs a script of steps in it, saves screenshots.
-//   node scripts/play.mjs steps.js [page.html]     (page: default game/index.html)
+//   node scripts/play.mjs steps.js [page.html]     (page: default game/index.html; PLAY_QUERY='?room=x' adds to its address)
 // steps.js exports an async function (default) given {ev, shot, wait, log}:
 //   ev(code)          evaluate JavaScript in the page and return its value (await allowed; use window.__ww)
 //   shot(file, [w,h]) save a PNG of the page
@@ -36,6 +36,9 @@ const server = createServer(async (q, r) => {
       const html = (await readFile(page, 'utf8')).replace('https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js', '/three.min.js');
       r.setHeader('content-type', 'text/html; charset=utf-8'); r.end(html); return;
     }
+    // a built page (dist/index.html) brings its own scripts
+    const f = path.join(path.dirname(path.resolve(page)), path.normalize(decodeURIComponent(q.url.split('?')[0])).replace(/^(\.\.[\/\\])+/, ''));
+    if (/\.(js|json)$/.test(f)) { r.setHeader('content-type', f.endsWith('.js') ? 'text/javascript' : 'application/json'); r.end(await readFile(f)); return; }
     r.statusCode = 404; r.end();
   } catch (e) { r.statusCode = 500; r.end(String(e)); }
 });
@@ -61,7 +64,7 @@ try {
   const cmd = (method, params) => new Promise((ok, no) => { pend.set(++id, [ok, no]); ws.send(JSON.stringify({id, method, params: params || {}})); });
   await cmd('Runtime.enable'); await cmd('Page.enable');
   await cmd('Emulation.setDeviceMetricsOverride', {width: 1280, height: 760, deviceScaleFactor: 1, mobile: false});
-  await cmd('Page.navigate', {url});
+  await cmd('Page.navigate', {url: url + (process.env.PLAY_QUERY || '')});
   const ev = async code => { const r = await cmd('Runtime.evaluate', {expression: `(async()=>{${/\breturn\b/.test(code) ? code : 'return (' + code + ')'}})()`, awaitPromise: true, returnByValue: true}); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception && r.exceptionDetails.exception.description || r.exceptionDetails.text); return r.result.value; };
   const wait = ms => new Promise(r => setTimeout(r, ms));
   let up = false; for (let k = 0; k < 120 && !up; k++) { await wait(250); up = await ev('!!window.__ww').catch(() => false); }
