@@ -25109,17 +25109,49 @@ Naval.fleet = {FLEET, DIFF, start, stop, state: () => G, of: fleetOf, make: (sim
       const helm = new THREE.Mesh(new THREE.SphereGeometry(.23, 16, 12), glass); helm.position.set(0, 1.5, 0); helm.visible = false; g.add(helm);
       const limb = (x, y, w, h, m) => { const p = new THREE.Group(); p.position.set(x, y, 0); const o = box(w, h, w, m, 0, -h / 2, 0); p.add(o); g.add(p); return p; };
       const L = {armL: limb(-.29, 1.3, .12, .5, suit), armR: limb(.29, 1.3, .12, .5, suit), legL: limb(-.11, .78, .15, .76, dark), legR: limb(.11, .78, .15, .76, dark)};
+      // details: boots, gloves, a visor, a belt and a light on the chest, so it reads as a little person from far off
+      const boot = new THREE.MeshStandardMaterial({color: 0x1b1f24, roughness: .9}), glove = new THREE.MeshStandardMaterial({color: 0xe9edf0, roughness: .7});
+      const visor = new THREE.MeshStandardMaterial({color: 0x10161d, roughness: .15, metalness: .6}), lamp = new THREE.MeshBasicMaterial({color: 0x7dffb0});
+      for (const k of ['legL', 'legR']) L[k].add(box(.17, .1, .26, boot, 0, -.74, .04));
+      for (const k of ['armL', 'armR']) { const h = new THREE.Mesh(new THREE.SphereGeometry(.075, 10, 8), glove); h.position.set(0, -.52, 0); h.castShadow = true; L[k].add(h); }
+      head.add(box(.26, .08, .05, visor, 0, .03, .15));
+      g.add(box(.44, .07, .28, dark, 0, .8, 0));
+      g.add(box(.06, .06, .02, lamp, .12, 1.18, .135));
       const flame = new THREE.Mesh(new THREE.ConeGeometry(.08, .45, 8), new THREE.MeshBasicMaterial({color: 0xffb02e, transparent: true, opacity: .8}));
       flame.rotation.x = Math.PI; flame.position.set(0, .7, -.24); flame.visible = false; g.add(flame);
       const tag = null;
-      return {g, L, helm, flame, tag, ph: 0};
+      return {g, L, helm, flame, tag, ph: 0, body, head, t: 0, air: 0, sq: 0};
     }
+    // walk and run swing with a bob, a breath when standing, a tuck in the air, legs together on the jetpack, a dip on landing
+    const ease = (a, b, k) => a + (b - a) * k;
     function pose(M, speed, air, jet, dt, seated) {
-      M.ph += dt * Math.min(12, speed * 2.2);
-      const s = Math.sin(M.ph) * Math.min(1, speed / 4) * (air ? .3 : .8);
-      M.L.legL.rotation.x = seated ? -1.4 : s; M.L.legR.rotation.x = seated ? -1.4 : -s;
-      M.L.armL.rotation.x = -s * .8; M.L.armR.rotation.x = s * .8;
+      const prevPh = M.ph; M.ph += dt * Math.min(12, speed * 2.2); M.t += dt;
+      const run = Math.min(1, speed / 4), k = Math.min(1, dt * 12);
+      const s = Math.sin(M.ph) * run * .8;
+      if (M.air > .25 && !air && !jet) M.sq = Math.min(1, M.air * .8);   // just landed
+      M.air = air ? M.air + dt : 0; M.sq = Math.max(0, M.sq - dt * 3.5);
+      let lL = s, lR = -s, aL = -s * .8, aR = s * .8, az = 0;
+      if (seated) { lL = lR = -1.4; aL = aR = -.5; }
+      else if (jet) { lL = lR = .18; aL = aR = -.35; az = .15; }
+      else if (air) { lL = -.6; lR = .35; aL = aR = -.2; az = .55; }
+      M.L.legL.rotation.x = ease(M.L.legL.rotation.x, lL, k); M.L.legR.rotation.x = ease(M.L.legR.rotation.x, lR, k);
+      M.L.armL.rotation.x = ease(M.L.armL.rotation.x, aL, k); M.L.armR.rotation.x = ease(M.L.armR.rotation.x, aR, k);
+      M.L.armL.rotation.z = ease(M.L.armL.rotation.z, -az, k); M.L.armR.rotation.z = ease(M.L.armR.rotation.z, az, k);
+      const bob = air || seated ? 0 : Math.abs(Math.cos(M.ph)) * .05 * run, breathe = Math.sin(M.t * 2.1) * .008 * (1 - run);
+      const dip = M.sq * .12, lean = air || seated ? 0 : run * (speed > 6 ? .2 : .1);
+      M.body.position.y = 1.05 + bob + breathe - dip; M.head.position.y = 1.5 + bob + breathe * 1.4 - dip; M.helm.position.y = M.head.position.y;
+      M.body.rotation.x = ease(M.body.rotation.x, lean, k);
       M.flame.visible = !!jet; if (jet) M.flame.scale.setScalar(.7 + Math.random() * .5);
+      // a footstep each time a foot comes down (only your own character makes the sound)
+      if (M === me && !air && !seated && speed > 1.2 && Math.floor(prevPh / Math.PI) !== Math.floor(M.ph / Math.PI)) step(speed);
+    }
+    function step(speed) {
+      if (!Sound.ctx || !Sound.master || !app.sound) return;
+      const c = Sound.ctx, t = c.currentTime, n = c.sampleRate * .06 | 0, b = c.createBuffer(1, n, c.sampleRate), d = b.getChannelData(0);
+      for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 3);
+      const src = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(); src.buffer = b;
+      f.type = 'lowpass'; f.frequency.value = 420 + Math.random() * 200; g.gain.value = Math.min(.22, .08 + speed * .012);
+      src.connect(f); f.connect(g); g.connect(Sound.master); src.start(t);
     }
     let me = null;
     const others = new Map();   // peer -> {M, p, yaw}
