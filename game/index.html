@@ -95,7 +95,12 @@ button { cursor: pointer; }
 .btn.go { background: var(--ok); border-color: var(--ok); color: #05211e; margin-left: auto; }
 .btn.red.on { background: var(--danger); border-color: var(--danger); color: #1a0502; }
 .btn:active { transform: translateY(1px); }
-.cats { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.cats { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; flex: 1; }
+.pfind { display: flex; gap: 8px; align-items: center; min-width: 0; }
+#pFind { width: 130px; flex: none; box-sizing: border-box; padding: 5px 9px; border-radius: 4px; border: 1px solid var(--line); background: var(--ink); color: var(--text); font: 400 13px var(--f-mono); user-select: text; -webkit-user-select: text; transition: width .15s; }
+#pFind:focus, #pFind.on { width: 190px; border-color: var(--amber); outline: none; }
+.pnone { color: var(--dim); font: 400 12px var(--f-mono); padding: 14px 6px; }
+@media (max-width: 560px) { #pFind { width: 90px; } #pFind:focus, #pFind.on { width: 140px; } }
 .cats::-webkit-scrollbar { display: none; }
 .cats button { flex: 1 0 auto; white-space: nowrap; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--dim); padding: 2px 4px 5px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; font-size: 12px; }
 .cats button.on { color: var(--amber); border-bottom-color: var(--amber); }
@@ -180,6 +185,7 @@ button { cursor: pointer; }
 #garage textarea { height: 64px; resize: vertical; font-size: 11px; }
 .slot { display: flex; align-items: center; gap: 6px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .slot div { flex: 1; min-width: 0; }
+.slot .gthumb { width: 72px; height: 54px; flex: none; border-radius: 3px; background: radial-gradient(circle at 50% 40%, #26313b, #0d1115); }
 .slot b { display: block; font-size: 14px; letter-spacing: .03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .slot small { font: 400 11px var(--f-mono); color: var(--dim); }
 .slot .btn { padding: 6px 9px; font-size: 12px; }
@@ -728,7 +734,7 @@ body:has(#compassW:not([hidden])) #hint { top: 148px; }
   </section>
   <footer id="dock">
     <div id="dBuild" class="glass" hidden>
-      <div class="cats" id="cats"></div>
+      <div class="pfind"><input id="pFind" type="search" placeholder="Find a part" aria-label="Find a part by name or what it does" autocomplete="off"><div class="cats" id="cats"></div></div>
       <div class="row scroll" id="palette" style="margin-top:6px"></div>
       <div id="paints" style="margin-top:6px" hidden></div>
       <div id="welds" style="margin-top:6px" hidden aria-label="Choose a weld"></div>
@@ -745,7 +751,7 @@ body:has(#compassW:not([hidden])) #hint { top: 148px; }
       <div class="row scroll" id="tools" style="margin-top:6px">
         <select class="btn" id="tPreset" aria-label="Load a preset build"></select>
         <button class="btn red" id="tErase">Erase</button><button class="btn" id="tPaint">Paint</button><button class="btn" id="tWeld" title="Weld blocks into one solid piece">Weld</button><button class="btn" id="tCfg" title="Set a block's own keys, power, strength and more">Configure</button><button class="btn" id="tRot">Rotate</button><button class="btn" id="tRoll" hidden title="Roll the shape: which way its top faces (F)">Top</button><button class="btn on" id="tMirror">Mirror</button><button class="btn" id="tSel" title="Select blocks to copy and paste (Ctrl+C, Ctrl+V)">Select</button>
-        <button class="btn" id="tUndo">Undo</button><button class="btn" id="tClear">Clear</button><button class="btn" id="tEngSet" hidden title="Choose what each engine drives">⚙ Engine</button><button class="btn" id="tGarage">Garage</button>
+        <button class="btn" id="tUndo" title="Undo (Ctrl+Z)">Undo</button><button class="btn" id="tRedo" title="Redo (Ctrl+Y or Ctrl+Shift+Z)">Redo</button><button class="btn" id="tClear">Clear</button><button class="btn" id="tEngSet" hidden title="Choose what each engine drives">⚙ Engine</button><button class="btn" id="tGarage">Garage</button>
         <button class="btn go" id="tGo">Test</button>
       </div>
     </div>
@@ -23710,7 +23716,10 @@ Naval.fleet = {FLEET, DIFF, start, stop, state: () => G, of: fleetOf, make: (sim
   }
   function buildUI() {
     const cats = $('cats');
-    CATS.forEach((n, i) => { const b = document.createElement('button'); b.textContent = n; b.onclick = () => { app.cat = i; renderPalette(); syncUI(); }; cats.appendChild(b); });
+    CATS.forEach((n, i) => { const b = document.createElement('button'); b.textContent = n; b.onclick = () => { app.cat = i; app.find = ''; $('pFind').value = ''; renderPalette(); syncUI(); }; cats.appendChild(b); });
+    // find a part in any category by its name or what it does
+    $('pFind').addEventListener('input', e => { app.find = e.target.value.trim().toLowerCase(); renderPalette(); syncUI(); });
+    $('pFind').addEventListener('keydown', e => { if (e.code === 'Escape') { e.target.value = ''; app.find = ''; renderPalette(); syncUI(); e.target.blur(); } if (e.code === 'Enter') { const b = $('palette').querySelector('.blk'); if (b) { b.click(); e.target.blur(); } } });
     renderPalette();
     const sel = $('tPreset'); sel.innerHTML = '<option value="">Presets</option>';
     for (const k in PRESETS) sel.innerHTML += `<option value="${k}">${PRESETS[k].n}</option>`;
@@ -23755,7 +23764,17 @@ Naval.fleet = {FLEET, DIFF, start, stop, state: () => G, of: fleetOf, make: (sim
     }
   }
   function renderPalette() {
-    const pal = $('palette'); pal.innerHTML = '';
+    const pal = $('palette'); pal.innerHTML = ''; const q = app.find || '';
+    $('pFind').classList.toggle('on', !!q);
+    if (q) {
+      // matches across every category: names first, then parts whose description mentions it
+      const hit = [], soft = [];
+      for (const t of BT_KEYS) { const b = BT[t]; if (b.retired || b.ice || b.tjet || b.cwheel || b.cwing || b.cgun || b.crotor) continue; (b.n.toLowerCase().includes(q) ? hit : (b.d || '').toLowerCase().includes(q) || (CATS[b.cat] || '').toLowerCase() === q ? soft : []).push(t); }
+      for (const [k, nm] of [['ice', 'engine'], ['jet', 'jet'], ['wheel', 'wheel'], ['rotor', 'rotor'], ['wing', 'wing'], ['gun', 'gun']]) if (nm.includes(q) || q.includes(nm)) designTiles(pal, k);
+      for (const t of hit.concat(soft).slice(0, 60)) pal.appendChild(blkTile(t));
+      if (!pal.children.length) pal.innerHTML = '<div class="pnone">No part called that. Try a shorter word, like "wing" or "gun".</div>';
+      return;
+    }
     if (app.cat === BT.ice.cat) { designTiles(pal, 'ice'); designTiles(pal, 'jet'); designTiles(pal, 'wheel'); designTiles(pal, 'rotor'); }
     if (app.cat === BT.cwing.cat) designTiles(pal, 'wing');
     if (app.cat === BT.cgun.cat) designTiles(pal, 'gun');
@@ -23772,12 +23791,16 @@ Naval.fleet = {FLEET, DIFF, start, stop, state: () => G, of: fleetOf, make: (sim
     }
     for (const t of BT_KEYS) {
       const b = BT[t]; if (b.cat !== app.cat || b.retired || b.ice || b.tjet || b.cwheel || b.cwing || b.cgun || b.crotor) continue;
+      pal.appendChild(blkTile(t));
+    }
+  }
+  function blkTile(t) {
+      const b = BT[t];
       const el = document.createElement('button'); el.className = 'blk'; el.dataset.t = t;
       const kg = b.form ? FORMS.massOf(b.form, FORM_MATS[app.fmat]) : b.m + (b.fuel || 0);
       el.innerHTML = swatch(t) + `<b>${b.n}</b><small>${b.m === 0 && !b.form ? 'fixed' : (kg < 10 ? kg.toFixed(1) : Math.round(kg)) + ' kg'}</small>`;
       el.onclick = () => { app.tool = t; app.erase = false; app.painting = false; app.welding = false; if (b.form) app.rot = app.rot % 24; else if (b.dir && !b.neon) app.rot = (b.defRot || 0) % 6 + 6 * (Math.floor(app.rot / 6) % 4); else app.rot = b.defRot || 0; syncUI(); showGhost(app.hover); };
-      pal.appendChild(el);
-    }
+      return el;
   }
   function rotName() {
     const b = BT[app.tool];
@@ -23788,7 +23811,7 @@ Naval.fleet = {FLEET, DIFF, start, stop, state: () => G, of: fleetOf, make: (sim
     return '—';
   }
   function syncUI() {
-    document.querySelectorAll('#cats button').forEach((b, i) => b.classList.toggle('on', i === app.cat));
+    document.querySelectorAll('#cats button').forEach((b, i) => b.classList.toggle('on', i === app.cat && !app.find));
     const curName = (specOfT(app.tool) || app.iceSpec).name;
     document.querySelectorAll('.blk').forEach(b => b.classList.toggle('on', !app.erase && b.dataset.t === app.tool && (!b.dataset.eng || b.dataset.eng === curName)));
     $('tErase').classList.toggle('on', app.erase); $('tMirror').classList.toggle('on', app.mirror); $('tPaint').classList.toggle('on', app.painting); $('tWeld').classList.toggle('on', app.welding);
@@ -24210,8 +24233,10 @@ Naval.fleet = {FLEET, DIFF, start, stop, state: () => G, of: fleetOf, make: (sim
   }
 
   // ---------- builder editing ----------
-  function pushHist() { app.hist.push(JSON.stringify(cellsArr())); if (app.hist.length > 60) app.hist.shift(); }
-  function undo() { const s = app.hist.pop(); if (!s) return; setCells(JSON.parse(s)); changed(); }
+  function pushHist() { app.hist.push(JSON.stringify(cellsArr())); if (app.hist.length > 120) app.hist.shift(); app.fut = []; }
+  // undo keeps what it took back, so redo (Ctrl+Y or Ctrl+Shift+Z) can put it back; any new edit clears that
+  function undo() { const s = app.hist.pop(); if (!s) { toast('Nothing to undo'); return; } (app.fut = app.fut || []).push(JSON.stringify(cellsArr())); setCells(JSON.parse(s)); changed(); }
+  function redo() { const s = app.fut && app.fut.pop(); if (!s) { toast('Nothing to redo'); return; } app.hist.push(JSON.stringify(cellsArr())); setCells(JSON.parse(s)); changed(); }
   function changed() { save(); if (app.mode === 'build') rebuildPreview(); if (engSetOpen()) { if (!iceCells().length) closeEngSet(); else engMarks(); } engBtn(); weldMarks(); selRefresh(); }
   function engBtn() { const has = [...app.cells.values()].some(c => c.t === 'ice'), b = $('tEngSet'); if (b.hidden === has) b.hidden = !has; b.classList.toggle('on', engSetOpen()); }
   const inBounds = (i, j, k) => Math.abs(i) <= 20 && Math.abs(k) <= 20 && j >= 0 && j <= 24;
@@ -24479,7 +24504,8 @@ Naval.fleet = {FLEET, DIFF, start, stop, state: () => G, of: fleetOf, make: (sim
       if (selKey(c, e)) return;
       if (c === 'KeyR') rotate();
       if (c === 'KeyF') roll();
-      if (c === 'KeyZ' && e && (e.ctrlKey || e.metaKey)) undo();
+      if (c === 'KeyZ' && e && (e.ctrlKey || e.metaKey)) { if (e.shiftKey) redo(); else undo(); }
+      if (c === 'KeyY' && e && (e.ctrlKey || e.metaKey)) redo();
       if (c === 'KeyM') { app.mirror = !app.mirror; syncUI(); }
       return;
     }
@@ -24533,7 +24559,7 @@ Naval.fleet = {FLEET, DIFF, start, stop, state: () => G, of: fleetOf, make: (sim
     $('paints').onclick = e => { const p = e.target.dataset.p; if (p === undefined) return; app.paint = +p; syncUI(); };
     $('sTod').onclick = e => { const t = e.target.dataset.tod; if (!t) return; app.tod = t; try { localStorage.setItem('wreckworks3d.tod', t); } catch (x) {} if (app.mode === 'run') view.setTime(t); else view.tod = t; syncUI(); };
     $('tMirror').onclick = () => { app.mirror = !app.mirror; syncUI(); };
-    $('tRot').onclick = rotate; $('tRoll').onclick = roll; $('tUndo').onclick = undo;
+    $('tRot').onclick = rotate; $('tRoll').onclick = roll; $('tUndo').onclick = undo; $('tRedo').onclick = redo;
     $('tClear').onclick = () => { pushHist(); app.cells.clear(); app.cells.set('0,0,0', {i: 0, j: 0, k: 0, t: 'cockpit', r: 0}); changed(); toast('Cleared. The cockpit sets which way is forward.'); };
     $('tPreset').onchange = e => { const k = e.target.value; if (k) { pushHist(); setCells(PRESETS[k].make()); app.trim = TRIMS[k] || 0; changed(); toast(PRESETS[k].n + ' loaded' + (TRIMS[k] ? ', trim set' : '')); cam.dist = Math.max(14, extent() * 2.6); } e.target.value = ''; };
     document.querySelectorAll('[data-rt]').forEach(b => b.onclick = () => { app.rt = b.dataset.rt; syncUI(); });
@@ -24813,13 +24839,43 @@ Naval.fleet = {FLEET, DIFF, start, stop, state: () => G, of: fleetOf, make: (sim
     const cs = cellsArr(), name = ($('gName').value || '').trim() || 'My build', r = Net.shareBuild({code: encodeBuild(cs), name, n: cs.length});
     toast(r === 'ok' ? 'Sending "' + name + '" to everyone online. They get a Load button.' : r === 'alone' ? 'Sending, but nobody else is in your room yet. It keeps sending for a minute.' : r === 'big' ? 'This build is too big to send online. Use Copy code instead.' : 'You\'re not online. Open Online (the people button) first.');
   }
+  // a little picture of a saved build: every block as an isometric cube in its paint (or part) colour, drawn back to front
+  const thumbs = new Map();
+  function buildThumb(code, cells) {
+    if (thumbs.has(code)) return thumbs.get(code);
+    const W = 144, H = 108, cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d');
+    if (cells && cells.length) {
+      let lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+      for (const c of cells) { lo = [Math.min(lo[0], c.i), Math.min(lo[1], c.j), Math.min(lo[2], c.k)]; hi = [Math.max(hi[0], c.i), Math.max(hi[1], c.j), Math.max(hi[2], c.k)]; }
+      // view from front-right and above: nose to the left
+      const px = (i, j, k) => [(k - i) * .866, (k + i) * .5 - j];
+      let a = [1e9, 1e9], b = [-1e9, -1e9];
+      for (const [i, j, k] of [[lo[0], lo[1], lo[2]], [hi[0] + 1, lo[1], lo[2]], [lo[0], lo[1], hi[2] + 1], [hi[0] + 1, lo[1], hi[2] + 1], [lo[0], hi[1] + 1, lo[2]], [hi[0] + 1, hi[1] + 1, hi[2] + 1], [hi[0] + 1, hi[1] + 1, lo[2]], [lo[0], hi[1] + 1, hi[2] + 1]]) { const q = px(i, j, k); a = [Math.min(a[0], q[0]), Math.min(a[1], q[1])]; b = [Math.max(b[0], q[0]), Math.max(b[1], q[1])]; }
+      const sc = Math.min((W - 10) / (b[0] - a[0] || 1), (H - 10) / (b[1] - a[1] || 1), 22), ox = (W - (b[0] - a[0]) * sc) / 2 - a[0] * sc, oy = (H - (b[1] - a[1]) * sc) / 2 - a[1] * sc;
+      const P = (i, j, k) => { const q = px(i, j, k); return [ox + q[0] * sc, oy + q[1] * sc]; };
+      const shade = (hex, f) => { const n = parseInt(hex.slice(1), 16); return `rgb(${Math.min(255, (n >> 16) * f) | 0},${Math.min(255, (n >> 8 & 255) * f) | 0},${Math.min(255, (n & 255) * f) | 0})`; };
+      const face = (pts, col) => { g.beginPath(); pts.forEach((p, n) => n ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath(); g.fillStyle = col; g.fill(); g.stroke(); };
+      g.lineWidth = Math.max(.4, sc * .06); g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineJoin = 'round';
+      const set = new Set(cells.map(c => c.i + ',' + c.j + ',' + c.k)), has = (i, j, k) => set.has(i + ',' + j + ',' + k);
+      for (const c of cells.slice().sort((x, y) => (x.i + x.k + x.j * .01) - (y.i + y.k + y.j * .01) || x.j - y.j)) {
+        const bt = BT[c.t]; let col = PAINTS[c.c] || (bt && bt.col) || '#8b98a5'; if (!/^#[0-9a-f]{6}$/i.test(col)) col = '#8b98a5';
+        const {i, j, k} = c;
+        if (!has(i, j + 1, k)) face([P(i, j + 1, k), P(i + 1, j + 1, k), P(i + 1, j + 1, k + 1), P(i, j + 1, k + 1)], shade(col, 1.12));
+        if (!has(i + 1, j, k)) face([P(i + 1, j, k), P(i + 1, j + 1, k), P(i + 1, j + 1, k + 1), P(i + 1, j, k + 1)], shade(col, .82));
+        if (!has(i, j, k + 1)) face([P(i, j, k + 1), P(i + 1, j, k + 1), P(i + 1, j + 1, k + 1), P(i, j + 1, k + 1)], shade(col, .62));
+      }
+    }
+    let url = ''; try { url = cv.toDataURL(); } catch (e) {}
+    thumbs.set(code, url); return url;
+  }
   function renderGarage() {
     const list = garage(), el = $('gList'); el.innerHTML = ''; cloudNote();
     if (!list.length) { el.innerHTML = '<p class="empty">Nothing saved yet. Name your build above and press Save.</p>'; return; }
     for (const g of list) {
       const row = document.createElement('div'); row.className = 'slot';
       const dc = decodeBuild(g.code), n = dc && dc.cells ? dc.cells.length : 0;
-      row.innerHTML = `<div><b></b><small>${n} blocks · ${new Date(g.date).toLocaleDateString()}</small></div><button class="btn">Load</button><button class="btn red">Delete</button>`;
+      row.innerHTML = `<img class="gthumb" alt=""><div><b></b><small>${n} blocks · ${new Date(g.date).toLocaleDateString()}</small></div><button class="btn">Load</button><button class="btn red">Delete</button>`;
+      { const u = dc && dc.cells ? buildThumb(g.code, dc.cells) : ''; if (u) row.querySelector('img').src = u; }
       row.querySelector('b').textContent = g.name;
       const [ld, del] = row.querySelectorAll('button');
       ld.onclick = () => { const r = decodeBuild(g.code); if (!r || r.err) { toast(codeError(r)); return; } pushHist(); setCells(r.cells); if (typeof g.trim === 'number') app.trim = g.trim; changed(); toast('Loaded "' + g.name + '"'); $('garage').hidden = true; };
@@ -26340,7 +26396,7 @@ $('upHelpB').onclick = () => { closeHub(); openHelp(); };
 
 // a Play button in the top bar, and the brand opens it too
 const tr = document.querySelector('#top .top-r');
-const pb = document.createElement('button'); pb.className = 'ic'; pb.id = 'bHub'; pb.title = 'Places and vehicles (M in the builder)'; pb.setAttribute('aria-label', 'Choose a place and a vehicle');
+const pb = document.createElement('button'); pb.className = 'ic'; pb.id = 'bHub'; pb.title = 'Places and vehicles'; pb.setAttribute('aria-label', 'Choose a place and a vehicle');
 pb.innerHTML = '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><path d="M14 14l6 3-6 3z"/></svg>';
 tr.insertBefore(pb, tr.firstChild); pb.onclick = () => hub.hidden ? openHub() : closeHub();
 const brand = document.querySelector('#top .brand'); if (brand) { brand.style.cursor = 'pointer'; brand.title = 'Places and vehicles'; brand.addEventListener('click', openHub); }
@@ -26360,7 +26416,7 @@ const topics = [];
     const t = p.textContent, m = t.match(/^([A-Z][A-Za-z\- ]{2,22}):/);
     topics.push({t: m ? m[1] : 'Basics', h: p.innerHTML});
   }
-  topics.push({t: 'Menus', h: '<b>M</b> or the grid button opens Places and vehicles. <b>F1</b> opens this help. <b>Tab</b> switches between building and driving. <b>Enter</b> chats when you\'re online. <b>Esc</b> closes any of these panels.'});
+  topics.push({t: 'Menus', h: 'The grid button at the top (or the Wreckworks name) opens Places and vehicles. <b>F1</b> opens this help. <b>Tab</b> switches between building and driving. <b>Enter</b> chats when you\'re online. <b>Esc</b> closes any of these panels.'});
   // the sheet keeps a short pointer instead of the wall of text
   box.innerHTML = '<h3>Controls</h3><button class="btn" id="upHelpOpen">Open help and controls (F1)</button>';
   $('upHelpOpen').onclick = () => { $('sheet').hidden = true; openHelp(); };
@@ -26384,7 +26440,7 @@ hb.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d=
 tr.insertBefore(hb, $('bSet')); hb.onclick = () => help.hidden ? openHelp() : closeHelp();
 UP.openHub = openHub; UP.openHelp = openHelp;
 
-// keys: while a panel is open the game doesn't see them; M and F1 open them
+// keys: while a panel is open the game doesn't see them; F1 opens help
 addEventListener('keydown', e => {
   const open = !hub.hidden ? hub : !help.hidden ? help : null;
   if (open) {
@@ -26395,7 +26451,6 @@ addEventListener('keydown', e => {
   }
   if (e.target.matches && e.target.matches('select,input,textarea')) return;
   if (e.code === 'F1') { e.preventDefault(); e.stopImmediatePropagation(); openHelp(); }
-  else if (e.code === 'KeyM' && !e.repeat && !e.ctrlKey && !e.metaKey && app.mode === 'build') { e.preventDefault(); e.stopImmediatePropagation(); openHub(); }
 }, true);
 
 // ---------- settings: volume and a frame counter ----------

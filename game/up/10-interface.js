@@ -128,7 +128,7 @@ $('upHelpB').onclick = () => { closeHub(); openHelp(); };
 
 // a Play button in the top bar, and the brand opens it too
 const tr = document.querySelector('#top .top-r');
-const pb = document.createElement('button'); pb.className = 'ic'; pb.id = 'bHub'; pb.title = 'Places and vehicles (M in the builder)'; pb.setAttribute('aria-label', 'Choose a place and a vehicle');
+const pb = document.createElement('button'); pb.className = 'ic'; pb.id = 'bHub'; pb.title = 'Places and vehicles'; pb.setAttribute('aria-label', 'Choose a place and a vehicle');
 pb.innerHTML = '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><path d="M14 14l6 3-6 3z"/></svg>';
 tr.insertBefore(pb, tr.firstChild); pb.onclick = () => hub.hidden ? openHub() : closeHub();
 const brand = document.querySelector('#top .brand'); if (brand) { brand.style.cursor = 'pointer'; brand.title = 'Places and vehicles'; brand.addEventListener('click', openHub); }
@@ -148,7 +148,7 @@ const topics = [];
     const t = p.textContent, m = t.match(/^([A-Z][A-Za-z\- ]{2,22}):/);
     topics.push({t: m ? m[1] : 'Basics', h: p.innerHTML});
   }
-  topics.push({t: 'Menus', h: '<b>M</b> or the grid button opens Places and vehicles. <b>F1</b> opens this help. <b>Tab</b> switches between building and driving. <b>Enter</b> chats when you\'re online. <b>Esc</b> closes any of these panels.'});
+  topics.push({t: 'Menus', h: 'The grid button at the top (or the Wreckworks name) opens Places and vehicles. <b>F1</b> opens this help. <b>Tab</b> switches between building and driving. <b>Enter</b> chats when you\'re online. <b>Esc</b> closes any of these panels.'});
   // the sheet keeps a short pointer instead of the wall of text
   box.innerHTML = '<h3>Controls</h3><button class="btn" id="upHelpOpen">Open help and controls (F1)</button>';
   $('upHelpOpen').onclick = () => { $('sheet').hidden = true; openHelp(); };
@@ -172,7 +172,7 @@ hb.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d=
 tr.insertBefore(hb, $('bSet')); hb.onclick = () => help.hidden ? openHelp() : closeHelp();
 UP.openHub = openHub; UP.openHelp = openHelp;
 
-// keys: while a panel is open the game doesn't see them; M and F1 open them
+// keys: while a panel is open the game doesn't see them; F1 opens help
 addEventListener('keydown', e => {
   const open = !hub.hidden ? hub : !help.hidden ? help : null;
   if (open) {
@@ -183,7 +183,6 @@ addEventListener('keydown', e => {
   }
   if (e.target.matches && e.target.matches('select,input,textarea')) return;
   if (e.code === 'F1') { e.preventDefault(); e.stopImmediatePropagation(); openHelp(); }
-  else if (e.code === 'KeyM' && !e.repeat && !e.ctrlKey && !e.metaKey && app.mode === 'build') { e.preventDefault(); e.stopImmediatePropagation(); openHub(); }
 }, true);
 
 // ---------- settings: volume and a frame counter ----------
