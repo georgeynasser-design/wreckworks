@@ -194,7 +194,7 @@ const topics = [];
   $('upHelpOpen').onclick = () => { $('sheet').hidden = true; openHelp(); };
 })();
 // about 27 notes in seven groups; anything new lands in More
-const GROUP = {Start: ['Basics', 'Menus', 'Run tools', 'Minimap'], Build: ['Build', 'Shapes', 'Welding', 'Sharing', 'Moving parts', 'Configure'], Engines: ['Engines', 'Jets', 'Tanks', 'Rotors', 'Tail rotor', 'Wings'], Fight: ['Combat', 'Guns', 'Target map', 'Your own missiles'], Sea: ['Boats', 'Submarines', 'Sea weapons', 'Radar and stealth', 'Sea battles'], Worlds: ['Other worlds', 'Earth orbit', 'On foot', 'The ground gives way']};
+const GROUP = {Start: ['Basics', 'Controller', 'Menus', 'Run tools', 'Minimap'], Build: ['Build', 'Shapes', 'Welding', 'Sharing', 'Moving parts', 'Configure'], Engines: ['Engines', 'Jets', 'Tanks', 'Rotors', 'Tail rotor', 'Wings'], Fight: ['Combat', 'Guns', 'Target map', 'Your own missiles'], Sea: ['Boats', 'Submarines', 'Sea weapons', 'Radar and stealth', 'Sea battles'], Worlds: ['Other worlds', 'Earth orbit', 'On foot', 'The ground gives way']};
 const groupOf = t => { for (const k in GROUP) if (GROUP[k].includes(t)) return k; return 'More'; };
 let tab = 'Start';
 UP.help = (t, h) => topics.push({t, h});   // other upgrades add their own notes

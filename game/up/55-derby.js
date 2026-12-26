@@ -31,15 +31,19 @@ Naval.on('frame', (s, dt) => {
     const g = s.terrain.h(d.p[0], d.p[2]), turning = d.wh.filter(w => s.nf[w.hubA] & NF_ALIVE && s.ns[w.hubA] === C.sid).length;
     if (d.up < .5 || d.p[1] - g > 2.6 || turning < 2) continue;   // needs wheels, and needs them on the ground
     const hd = Math.atan2(d.f[2], d.f[0]), sp = d.v[0] * Math.cos(hd) + d.v[2] * Math.sin(hd), r = Math.hypot(d.p[0], d.p[2]); d.t -= dt;
+    // the two keenest left always come for you, so sitting still is no way to win
+    const keen = !Derby.meOut() && s.com && cars.filter(o => !o.out && D.get(o).n && D.get(o).T[2] > d.T[2]).length < 2;
     if ((d.think -= dt) <= 0) {   // who next: near ones first, a taste for you, and not everybody on the same car
-      d.think = 1.2 + Math.random(); let bw = -1; d.tgt = null; const opts = cars.filter(o => o !== C && !o.out && D.get(o).n).map(o => [D.get(o).p, 1, o]); if (!Derby.meOut() && s.com) opts.push([s.com, d.T[2], 'me']);
+      d.think = 1.2 + Math.random(); let bw = -1; d.tgt = null; const opts = cars.filter(o => !keen && o !== C && !o.out && D.get(o).n).map(o => [D.get(o).p, 1, o]); if (!Derby.meOut() && s.com) opts.push([s.com, d.T[2], 'me']);
       for (const [p, k, o] of opts) { const crowd = [...D.values()].filter(q => q !== d && q.who === o).length, w = k / (12 + Math.hypot(p[0] - d.p[0], p[2] - d.p[2])) / (1 + crowd * .8) * (.7 + Math.random() * .6); if (w > bw) { bw = w; d.who = o; d.tgt = o === 'me' ? () => s.com : () => D.get(o).p; } }
     }
     let tx = 0, tz = 0; if (d.tgt) { const p = d.tgt(); tx = p[0]; tz = p[2]; } if (r > 47 && Math.cos(Math.atan2(d.p[2], d.p[0]) - hd) > .2) { tx = tz = 0; }
     const dist = Math.hypot(tx - d.p[0], tz - d.p[2]), err = wrap(Math.atan2(tz - d.p[2], tx - d.p[0]) - hd);
+    // pushing does nothing: once it's had its hit, it backs off for another run-up
+    if (d.mode === 'go') { d.lean = d.tgt && dist < 6.5 && r < 52 ? (d.lean || 0) + dt : 0; if (d.lean > .9) { d.lean = 0; d.mode = 'back'; d.t = 1.8 + Math.random() * .9; d.turn = Math.random() < .5 ? -.35 : .35; } }
     if (d.mode === 'go') { d.stuck = Math.abs(sp) < 1.6 ? d.stuck + dt : 0; if (d.stuck > .55 && d.was) { d.mode = 'back'; d.t = .9 + Math.random() * .8; d.turn = Math.random() < .5 ? -1 : 1; d.stuck = 0; } else if (dist < 14 && Math.abs(err) > 1.9) { d.mode = 'back'; d.t = 1; d.turn = err > 0 ? -1 : 1; } }
     else if (d.t <= 0) { d.mode = 'go'; d.stuck = -.7; }
-    d.was = true; const back = d.mode === 'back', want = back ? -8 : d.T[1] * (Math.abs(err) > 1 ? .5 : 1), acc = Math.max(-9, Math.min(8 * d.T[0], (want - sp) * 3)) * Math.min(1, turning / 3);
+    d.was = true; const back = d.mode === 'back', want = back ? -10 : d.T[1] * (Math.abs(err) > 1 ? .5 : 1), acc = Math.max(-9, Math.min(8 * d.T[0], (want - sp) * 3)) * Math.min(1, turning / 3);
     // turns like a car: only while rolling, tighter when slow
     const wr = Math.max(-1.7, Math.min(1.7, back ? d.turn * 1.1 : err * 2.4)) * Math.min(1, Math.abs(sp) / 3.5 + .12), have = yaw(s, d), dw = Math.max(-7 * dt, Math.min(7 * dt, wr - have)), c = Math.cos(hd), q = Math.sin(hd), side = -d.v[0] * q + d.v[2] * c, grip = -Math.max(-7 * dt, Math.min(7 * dt, side * dt * 4));
     const ax = acc * dt * c - grip * q, az = acc * dt * q + grip * c;

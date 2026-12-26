@@ -87,7 +87,7 @@ $('sTod').appendChild(btn); const css = document.createElement('style'); css.tex
 const sync = () => $('sTod').classList.toggle('cyc', cyc); sync();
 btn.onclick = e => { e.stopPropagation(); cyc = true; UP.sv('wreckworks3d.daycycle', true); sync(); tick = 0; UP.toast('A full day now takes 12 minutes'); };
 $('sTod').addEventListener('click', e => { if (e.target === btn || !e.target.dataset.tod) return; if (cyc) { cyc = false; WorldSky.mix = null; UP.sv('wreckworks3d.daycycle', false); sync(); view.setTime(app.tod); } }, true);
-UP.sky = {phase(p) { cyc = p !== null; if (p === null) { WorldSky.mix = null; view.setTime(app.tod); } else { ph = p; setPhase(p); tick = .5; } }};
+UP.sky = {peek: () => ({cyc, ph, tod: app.tod}), back(o) { cyc = o.cyc; ph = o.ph; if (cyc) setPhase(ph); else { WorldSky.mix = null; view.setTime(app.tod); } }, phase(p) { cyc = p !== null; if (p === null) { WorldSky.mix = null; view.setTime(app.tod); } else { ph = p; setPhase(p); tick = .5; } }};
 let key = '', T = 0;
 Naval.on('view', (v, s, dt) => {
   const sc = W.SCENES[v.sceneKey] || {}, run = app.mode === 'run', pl = sc.planet; T += dt || 0;

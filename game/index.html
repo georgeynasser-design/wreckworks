@@ -18484,7 +18484,7 @@ function aimFor(sim, T) {
   const K = T.K, p = T.p;
   if (T.decoy) {
     const D = T.decoy; if (!(Naval.decoys || []).includes(D)) { T.decoy = null; T.fool = 5; T.srch = true; T.tgt = -1; T.wire = false; return null; }
-    if (hyp(D.p[0] - p[0], D.p[1] - p[1], D.p[2] - p[2]) < 4) { if (T.ran > K.arm && Math.random() < .6) T.shot = true; T.decoy = null; T.fool = 6; T.srch = true; T.tgt = -1; T.wire = false; return null; }   // it often goes off there
+    if (hyp(D.p[0] - p[0], D.p[1] - p[1], D.p[2] - p[2]) < 4) { if (T.ran > K.arm && Math.random() < .35) T.shot = true; T.decoy = null; T.fool = 6; T.srch = true; T.tgt = -1; T.wire = false; return null; }   // it sometimes goes off there
     AIM[0] = D.p[0]; AIM[1] = Math.min(D.p[1], sim.water - 1.5); AIM[2] = D.p[2]; return AIM;
   }
   if (T.tgt >= 0) {
@@ -18539,7 +18539,8 @@ function stepTorp(sim, N, T, dt) {
     T.lis = .22;
     if (!T.decoy && Naval.decoys) for (const D of Naval.decoys) {
       if (!D || D.kind !== 'noise' || !D.p || D.sid === T.sid || T.seen.has(D)) continue; const x = D.p[0] - p[0], z = D.p[2] - p[2], d = hyp(x, z); if (d > 230 || (x * Math.cos(T.yaw) + z * Math.sin(T.yaw)) / (d || 1) < .15) continue;
-      T.seen.add(D); if (Math.random() < K.fool) { T.decoy = D; T.wire = false; break; }
+      // it wises up: each noisemaker after the first is half as likely to work, and so is any when the real hull is close and loud
+      const n = T.seen.size, q = T.tgt >= 0 ? Naval.body(sim, T.tgt) : null, close = q && hyp(q.c[0] - p[0], q.c[2] - p[2]) < 40; T.seen.add(D); if (Math.random() < K.fool * Math.pow(.45, n) * (close ? .5 : 1)) { T.decoy = D; T.wire = false; break; }
     }
     if (T.tgt < 0 && !T.decoy && T.fool <= 0 && !K.straight && T.ran > 5) { const s = listen(sim, T); if (s >= 0) { T.tgt = s; T.at = null; T.srch = false; T.last = null; } }
     if (T.tgt < 0 && !T.at && !T.srch && T.ran > 550 && !K.straight) T.srch = true;
@@ -18949,7 +18950,8 @@ PRESETS.subhunter = {n: 'Submarine hunter', make() {
   const f = P();
   f.box('hull', -8, 7, 0, 0, -1, 1).box('hull', 8, 9, 0, 0, 0, 0).box('hull', -8, 7, 1, 1, -2, 2).box('hull', 8, 9, 1, 1, -1, 1)('hull', 10, 1, 0);
   f.box('keel', -4, 3, -1, -1, 0, 0);
-  f('screw', -9, 0, -1, 0)('screw', -9, 0, 1, 0)('rudder', -9, 0, 0, 2);
+  for (const k of [-2, 2]) f.box('hull', -8, -5, 0, 0, k, k)('bigscrew', -9, 0, k, 0);   // fast enough to run a submarine down
+  f('rudder', -9, 0, 0, 2);
   f('helm', 2, 2, 0)('radar', 1, 3, 0)('hull', 1, 2, 0)('sonar', 5, -1, 0)('hedgehog', 6, 2, 0, 0)('asroc', 4, 2, 0, 0);
   f('dcrack', -8, 2, -1, 2)('dcrack', -8, 2, 1, 2)('dcgun', -4, 2, -2, 5)('dcgun', -4, 2, 2, 4)('deckt', -2, 2, 0, 0)('noisemaker', -6, 2, 0);
   return f.cells();
@@ -26370,19 +26372,19 @@ try { (function () {
 // and tyres. Measured from its lowest part, so a tall ship at rest isn't "20 m up" and a car with a spoiler isn't a plane.
 const W = window.__ww, app = W.app;
 const X = UP.now = {sim: null, gap: 0, low: 0, air: false, airT: 0, gndT: 9, flyer: false, wheels: 0, wet: false, n0: 0, alive: 0, t: 0};
-UP.foot = () => typeof Chars !== 'undefined' && !!Chars.on || !!(app.sim && app.sim.structs && app.sim.structs[app.sim.player] && !app.sim.structs[app.sim.player].blocks.length);
+UP.foot = () => !!W.Chars.on || !!(app.sim && app.sim.structs && app.sim.structs[app.sim.player] && !app.sim.structs[app.sim.player].blocks.length);
 UP.replay = () => typeof Replay !== 'undefined' && !!Replay.on;
 let kindT = 0;
 // flies: a rotor, a balloon, or real thrust with enough wing (or enough push to lift itself)
 function flies(s, L) {
-  let wing = 0, T = 0, m = 0;
+  let wing = 0, T = 0, m = 0, U = 0;
   for (const b of L) {
     const B = s.blocks[b]; if (B.dead) continue; const bt = B.bt; for (const i of B.n) m += s.nm[i];
-    if (bt.crotor || bt.rotor || bt.balloon) { X.wing = 9; return true; }
+    if (bt.crotor || bt.eng === 'rotor' || bt.balloon) { X.wing = 9; return true; }
     if (bt.aero || bt.cwing) wing++; if (bt.tjet) T += 2e4;
   }
-  for (const e of s.engines) if (!s.blocks[e.b].dead && s.blocks[e.b].sid === s.player && !s.blocks[e.b].bt.naval) T += Math.abs(e.T || 0);
-  X.wing = wing; return T > 0 && (wing >= 4 || T > m * 8);
+  for (const e of s.engines) if (!s.blocks[e.b].dead && s.blocks[e.b].sid === s.player && !s.blocks[e.b].bt.naval && e.type !== 'marine') { const t = Math.abs(e.T || 0), d = DIRS[e.rot]; T += t; if (d && Math.abs(d[1]) > .5) U += t; }
+  X.wing = wing; return T > 0 && (wing >= 4 || U > m * 8);   // without wings it has to be able to push itself up
 }
 Naval.on('after', (s, dt) => {
   if (s !== app.sim || !(dt > 0)) return;
@@ -26598,7 +26600,7 @@ const topics = [];
   $('upHelpOpen').onclick = () => { $('sheet').hidden = true; openHelp(); };
 })();
 // about 27 notes in seven groups; anything new lands in More
-const GROUP = {Start: ['Basics', 'Menus', 'Run tools', 'Minimap'], Build: ['Build', 'Shapes', 'Welding', 'Sharing', 'Moving parts', 'Configure'], Engines: ['Engines', 'Jets', 'Tanks', 'Rotors', 'Tail rotor', 'Wings'], Fight: ['Combat', 'Guns', 'Target map', 'Your own missiles'], Sea: ['Boats', 'Submarines', 'Sea weapons', 'Radar and stealth', 'Sea battles'], Worlds: ['Other worlds', 'Earth orbit', 'On foot', 'The ground gives way']};
+const GROUP = {Start: ['Basics', 'Controller', 'Menus', 'Run tools', 'Minimap'], Build: ['Build', 'Shapes', 'Welding', 'Sharing', 'Moving parts', 'Configure'], Engines: ['Engines', 'Jets', 'Tanks', 'Rotors', 'Tail rotor', 'Wings'], Fight: ['Combat', 'Guns', 'Target map', 'Your own missiles'], Sea: ['Boats', 'Submarines', 'Sea weapons', 'Radar and stealth', 'Sea battles'], Worlds: ['Other worlds', 'Earth orbit', 'On foot', 'The ground gives way']};
 const groupOf = t => { for (const k in GROUP) if (GROUP[k].includes(t)) return k; return 'More'; };
 let tab = 'Start';
 UP.help = (t, h) => topics.push({t, h});   // other upgrades add their own notes
@@ -26674,6 +26676,166 @@ UP.toggle = (name, id, get, set, note) => {
 // ---------- first time: the Play menu opens by itself once (and once more for players from before it existed) ----------
 if (+ld('wreckworks3d.hubSeen', 0) < 2 && !navigator.webdriver && !/[?&]nohub\b/.test(location.search)) setTimeout(openHub, 900);
 })(); } catch (e) { console.error('upgrade 10-interface.js:', e); }
+// ---- game/up/20-gamepad.js ----
+try { (function () {
+// Upgrades: controllers. PlayStation, Xbox or anything the browser calls a standard gamepad. In a run the sticks and
+// triggers drive, fly, sail and walk with their full range; in the builder, menus and panels the left stick moves a
+// cursor and the D-pad hops from button to button, so nothing needs a mouse. Buttons that already have a key press that
+// key, so they do whatever it does for the build you're in.
+const W = window.__ww, app = W.app, cam = W.cam, X = UP.now, $ = id => document.getElementById(id), cl = (v, a, b) => v < a ? a : v > b ? b : v;
+const css = document.createElement('style');
+css.textContent = `
+#upCur { position: fixed; left: 0; top: 0; width: 26px; height: 26px; margin: -13px 0 0 -13px; z-index: 90; pointer-events: none; border: 2.5px solid var(--amber); border-radius: 50%; box-shadow: 0 0 0 1.5px rgba(0,0,0,.65), inset 0 0 0 1px rgba(0,0,0,.5); }
+#upCur::after { content: ''; position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px; border-radius: 50%; background: #fff; box-shadow: 0 0 2px #000; } #upCur.dn { transform-origin: center; border-width: 5px; }
+.upPadOn { outline: 2.5px solid var(--amber) !important; outline-offset: 2px; }
+#upPadTip { position: absolute; left: 50%; top: 108px; transform: translateX(-50%); z-index: 6; pointer-events: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 5px 13px; max-width: min(760px, 92vw); padding: 7px 13px; border-radius: 6px; background: rgba(13,17,21,.82); border: 1px solid var(--line); font-size: 14px; letter-spacing: .03em; opacity: 0; transition: opacity .3s; } #upPadTip.on { opacity: 1; } #upPadTip b { color: var(--amber); margin-right: 5px; }`;
+document.head.appendChild(css);
+const cur = document.createElement('div'); cur.id = 'upCur'; cur.hidden = true; document.body.appendChild(cur);
+const tip = document.createElement('div'); tip.id = 'upPadTip'; $('app').appendChild(tip);
+
+// ---------- reading it ----------
+const N = {X: 0, O: 1, SQ: 2, TR: 3, L1: 4, R1: 5, L2: 6, R2: 7, CR: 8, OP: 9, L3: 10, R3: 11, U: 12, D: 13, L: 14, R: 15, PS: 16, TP: 17};
+const PSN = ['✕', '○', '□', '△', 'L1', 'R1', 'L2', 'R2', 'Create', 'Options', 'L3', 'R3'], XBN = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'View', 'Menu', 'LS', 'RS'];
+const P = {on: false, ps: true, lx: 0, ly: 0, rx: 0, ry: 0, l2: 0, r2: 0, b: new Array(18).fill(false), was: new Array(18).fill(false), used: 0, raw: null};
+const nm = k => (P.ps ? PSN : XBN)[N[k]];
+const dead = (x, y) => { const l = Math.hypot(x, y), d = .13; if (l < d) return [0, 0]; const k = Math.min(1, (l - d) / (.95 - d)); return [x / l * k, y / l * k]; };
+function read() {
+  let g = null; try { for (const p of navigator.getGamepads()) if (p && p.connected && p.buttons.length >= 10 && (!g || p.timestamp > g.timestamp)) g = p; } catch (e) { return false; }
+  P.raw = g; if (!g) return false;
+  const a = g.axes, B = i => { const b = g.buttons[i]; return !!b && (b.pressed || b.value > .5); }, V = i => { const b = g.buttons[i]; return b ? b.value || (b.pressed ? 1 : 0) : 0; };
+  P.ps = !/xbox|xinput|045e|microsoft/i.test(g.id); const b = P.b; let rx, ry;
+  if (g.mapping === 'standard' || a.length < 6) { for (let i = 0; i < 18; i++) b[i] = B(i); P.l2 = V(6); P.r2 = V(7); rx = a[2] || 0; ry = a[3] || 0; }
+  else {   // a pad the browser didn't sort out for us: the order Linux gives them in (triggers are axes, so is the D-pad)
+    const ps = /054c|sony|dual|wireless controller/i.test(g.id), map = ps ? [0, 1, 3, 2, 4, 5, 6, 7, 8, 9, 11, 12] : [0, 1, 2, 3, 4, 5, -1, -1, 6, 7, 9, 10]; for (let i = 0; i < 12; i++) b[i] = map[i] >= 0 && B(map[i]);
+    const seen = P.tr || (P.tr = [false, false]), tv = (k, v) => { if (v) seen[k] = true; return seen[k] ? (v + 1) / 2 : 0; }; P.l2 = tv(0, a[2]); P.r2 = tv(1, a[5]); rx = a[3] || 0; ry = a[4] || 0;
+    const hx = a[6] || 0, hy = a[7] || 0; b[12] = hy < -.5; b[13] = hy > .5; b[14] = hx < -.5; b[15] = hx > .5; b[16] = B(ps ? 10 : 8); b[17] = ps && B(13); b[6] = P.l2 > .5; b[7] = P.r2 > .5;
+  }
+  if (P.l2 < .04) P.l2 = 0; if (P.r2 < .04) P.r2 = 0;
+  [P.lx, P.ly] = dead(a[0] || 0, a[1] || 0); [P.rx, P.ry] = dead(rx, ry); return true;
+}
+const hit = k => P.b[N[k]] && !P.was[N[k]], let_ = k => !P.b[N[k]] && P.was[N[k]];
+// ---------- keys pressed on its behalf ----------
+const vk = new Map();
+function key(code, on) { if (!!vk.get(code) === on) return; vk.set(code, on); window.dispatchEvent(new KeyboardEvent(on ? 'keydown' : 'keyup', {code, key: code, bubbles: true, cancelable: true})); }
+const tap = code => { key(code, true); key(code, false); };
+const drop = () => { for (const [c, on] of vk) if (on) key(c, false); };
+// ---------- a mouse made of a stick ----------
+const PID = 7777; let cap = null; for (const f of ['setPointerCapture', 'releasePointerCapture']) { const o = Element.prototype[f]; Element.prototype[f] = function (id) { if (id === PID) { cap = f[0] === 's' ? this : null; return; } return o.call(this, id); }; }
+let mx = innerWidth / 2, my = innerHeight / 2, over = null, press = null, lit = null, forced = false, rep = 0;
+const fire = (el, type, btn) => el.dispatchEvent(new PointerEvent(type, {pointerId: PID, pointerType: 'mouse', isPrimary: true, bubbles: true, cancelable: true, clientX: mx, clientY: my, button: type === 'pointermove' ? -1 : btn || 0, buttons: press ? (btn === 2 ? 2 : 1) : 0}));
+const CLICK = 'button, select, input, textarea, a, label, summary, [role=button], [data-t], [data-p], [data-tod], [data-k]';
+function hover() {
+  const el = document.elementFromPoint(cl(mx, 0, innerWidth - 1), cl(my, 0, innerHeight - 1)); over = el; const t = el && el.id !== 'cv' ? el.closest(CLICK) : null;
+  if (t !== lit) { if (lit) lit.classList.remove('upPadOn'); lit = t; if (t) t.classList.add('upPadOn'); } return el;
+}
+function setRange(el) { const r = el.getBoundingClientRect(), a = +el.min || 0, b = el.max === '' ? 100 : +el.max; el.value = a + (b - a) * cl((mx - r.left - 8) / (r.width - 16), 0, 1); el.dispatchEvent(new Event('input', {bubbles: true})); }
+function down(btn) { const el = hover(); if (!el) return; press = {el, btn}; cur.classList.add('dn'); fire(el, 'pointerdown', btn); const r = el.closest('input[type=range]'); if (r) { press.range = r; setRange(r); } }
+function up() {
+  if (!press) return; const p = press, el = cap || p.el; press = null; cur.classList.remove('dn'); fire(el, 'pointerup', p.btn); if (cap) { const c = cap; cap = null; c.dispatchEvent(new PointerEvent('lostpointercapture', {pointerId: PID})); }
+  if (p.range) { p.range.dispatchEvent(new Event('change', {bubbles: true})); return; }
+  if (p.btn === 0 && el.id !== 'cv' && p.el.isConnected) { const h = hover(); if (h && (h === p.el || p.el.contains(h) || h.contains(p.el))) { const s = p.el.closest('select'); if (s) { s.focus(); step(s, 1); } else p.el.click(); } }
+}
+function step(s, d) { let i = s.selectedIndex; do i += d; while (s.options[i] && s.options[i].disabled); if (s.options[i]) { s.selectedIndex = i; s.dispatchEvent(new Event('change', {bubbles: true})); } }
+const shown = el => { if (!el || el.hidden) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
+// the next button that way: near in the direction pressed, and not far off to the side
+function hop(dx, dy) {
+  const top = panel(), L = [...(top || document).querySelectorAll(CLICK)]; let best = null, bs = 1e9;
+  for (const el of L) {
+    if (el === lit || el.disabled || !shown(el) || (el.tagName === 'LABEL' && el.querySelector('input,select'))) continue; const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+    const L0 = lit ? lit.getBoundingClientRect() : {left: mx, right: mx, top: my, bottom: my}, along = dx ? (x - mx) * dx : (y - my) * dy; if (along < 4) continue;
+    const off = dx ? Math.max(0, r.top - L0.bottom, L0.top - r.bottom) + Math.abs(y - my) * .25 : Math.max(0, r.left - L0.right, L0.left - r.right) + Math.abs(x - mx) * .25, s = along + off * 3; if (s < bs) { bs = s; best = el; }
+  }
+  if (!best) return; best.scrollIntoView({block: 'nearest', inline: 'nearest'}); const r = best.getBoundingClientRect(); mx = r.left + r.width / 2; my = r.top + r.height / 2; hover();
+}
+function scrollable(el, dy) { for (; el && el !== document.body; el = el.parentElement) { const s = getComputedStyle(el); if (el.scrollHeight > el.clientHeight + 4 && /auto|scroll/.test(s.overflowY)) return [el, 1]; if (!dy && el.scrollWidth > el.clientWidth + 4 && /auto|scroll/.test(s.overflowX)) return [el, 0]; } return null; }
+// whatever is open on top of the game and wants a pointer
+const PANELS = ['upHelp', 'upHub', 'upMore', 'upPhotoBar', 'nbattle', 'engset', 'eng', 'bcfg', 'sheet', 'net', 'garage', 'derby', 'tmap', 'omap'];
+function panel() { for (const id of PANELS) { const el = $(id); if (el && shown(el) && !(id === 'derby' && W.Derby.phase() === 'f')) return el; } return typeof Designer !== 'undefined' && Designer.isOpen() ? document.body : null; }
+function back() {
+  const p = panel(); if (!p) return false; if (p.id === 'upMore') { p.hidden = true; return true; } if (p.id === 'sheet') { $('bSet').click(); return true; }
+  const b = [...p.querySelectorAll('button')].find(b => shown(b) && (/^(close|exit|done|×|✕)$/i.test(b.textContent.trim()) || /close/i.test(b.id + (b.getAttribute('aria-label') || '')))); if (b) b.click(); else { tap('Escape'); if (shown(p) && p !== document.body) p.hidden = true; } return true;
+}
+// ---------- the action buttons of a run: left and right choose one, up presses it ----------
+let chip = null, chipT = 0; const chips = () => [...document.querySelectorAll('#acts button')].filter(shown);
+function pick(d) { const L = chips(); if (!L.length) return; let i = L.indexOf(chip); i = i < 0 ? (d > 0 ? 0 : L.length - 1) : chipT > 0 ? (i + d + L.length) % L.length : i; if (chip) chip.classList.remove('upPadOn'); chip = L[i]; chip.classList.add('upPadOn'); chip.scrollIntoView({block: 'nearest', inline: 'nearest'}); chipT = 5; }
+let chipDn = null;
+function chipPress(on) {
+  if (on) { if (!chip || !shown(chip)) { chip = null; pick(1); return; } chipT = 5; chip.classList.add('upPadOn'); const r = chip.getBoundingClientRect(); mx = r.left + r.width / 2; my = r.top + r.height / 2; chipDn = chip; fire(chip, 'pointerdown', 0); }
+  else if (chipDn) { const c = chipDn; chipDn = null; fire(c, 'pointerup', 0); if (cap) { cap = null; c.dispatchEvent(new PointerEvent('lostpointercapture', {pointerId: PID})); } c.click(); }
+}
+// ---------- the buzz ----------
+let buzz = UP.ld('wreckworks3d.buzz', true) !== false, shake0 = 0, alive0 = 0, marks0 = 0, busy = 0; UP.toggle('Controller vibration', 'upBuzzB', () => buzz, v => { buzz = v; UP.sv('wreckworks3d.buzz', v); if (v) rumble(.5, 200); });
+function rumble(k, ms) { const g = P.raw, v = g && g.vibrationActuator, t = performance.now(); if (!buzz || !v || !v.playEffect || (t < busy && k < .6)) return; busy = t + ms * .6; UP.lastRumble = k; try { const r = v.playEffect('dual-rumble', {duration: ms, strongMagnitude: cl(k, 0, 1), weakMagnitude: cl(k * .7, 0, 1)}); if (r && r.catch) r.catch(() => {}); } catch (e) {} }
+// ---------- hints ----------
+let tipK = '', tipT = 0;
+function hint(k) {
+  if (k === tipK) return; tipK = k; const h = {
+    build: [['✕X', 'Place'], ['SQ', 'Remove'], ['TR', 'Turn part'], ['L3', 'Tip part'], ['L1', 'Undo'], ['R1', 'Redo'], ['L2', 'Zoom out'], ['R2', 'Zoom in'], ['CR', 'Test it']],
+    land: [['R2', 'Go'], ['L2', 'Back'], ['X', 'Brake'], ['SQ', 'Fire'], ['TR', 'Get out'], ['R3', 'Camera'], ['L3', 'Cursor'], ['CR', 'Build'], ['OP', 'Menu']],
+    air: [['R2', 'More throttle'], ['L2', 'Less'], ['L1', 'Yaw left'], ['R1', 'Yaw right'], ['SQ', 'Fire'], ['TR', 'Get out'], ['R3', 'Camera'], ['CR', 'Build'], ['OP', 'Menu']],
+    foot: [['X', 'Jump'], ['TR', 'Get in'], ['L1', 'Place block'], ['R1', 'Remove block'], ['CR', 'Build'], ['OP', 'Menu']], menu: [['X', 'Choose'], ['O', 'Close']]}[k];
+  tip.innerHTML = h.map(([b, t]) => `<span><b>${nm(b.replace('✕', ''))}</b>${t}</span>`).join('') + (k !== 'build' && k !== 'menu' && chips().length ? '<span><b>◀ ▶</b>Pick an action</span><span><b>▲</b>Use it</span>' : ''); tip.classList.add('on'); tipT = 7;
+}
+// ---------- every frame ----------
+const act = () => { const L = document.activeElement; if (L && L.blur && /INPUT|SELECT|TEXTAREA/.test(L.tagName) && !panel()) L.blur(); };
+let last = 0, thr = false, kind = '';
+const isFoot = () => !!(W.Chars.on || W.Chars.active());
+function frame(now) {
+  requestAnimationFrame(frame); const dt = Math.min(.05, (now - last) / 1000 || 0); last = now;
+  const ok = read(); if (!ok) { if (P.on) { P.on = false; end(); drop(); UP.toast('Controller disconnected'); if (app.mode === 'run' && !app.paused) $('bPause').click(); } return; }
+  if (!P.on) { P.on = true; P.b.forEach((v, i) => P.was[i] = v); tipK = ''; UP.toast(P.ps ? 'PlayStation controller connected' : 'Controller connected'); }
+  if (P.lx || P.ly || P.rx || P.ry || P.l2 || P.r2 || P.b.some(Boolean)) P.used = now;
+  if ((tipT -= dt) <= 0) tip.classList.remove('on'); if (chipT > 0 && (chipT -= dt) <= 0 && chip) chip.classList.remove('upPadOn');
+  const top = panel(), build = app.mode === 'build', point = build || !!top || forced; P.point = point;
+  if (now - P.used < 1000 || !tipK) hint(top ? 'menu' : build ? 'build' : isFoot() ? 'foot' : X.flyer ? 'air' : 'land');
+  if (hit('CR') || hit('TP')) { drop(); end(); act(); (build ? $('mRun') : $('mBuild')).click(); }
+  else if (hit('OP')) { drop(); if (!back()) $('bHub').click(); }
+  else if (point) pointer(dt, now, build, top); else { if (!cur.hidden) end(); run(dt); }
+  for (let i = 0; i < 18; i++) P.was[i] = P.b[i]; feel();
+}
+function end() { up(); cur.hidden = true; forced = false; if (lit) { lit.classList.remove('upPadOn'); lit = null; } }
+function look(dt) { const kx = P.rx * Math.abs(P.rx) * 3.1 * dt, ky = P.ry * Math.abs(P.ry) * 2.1 * dt; if (!kx && !ky) return; cam.yaw += kx; cam.pitch = cl(cam.pitch + ky, app.mode === 'build' ? -1.3 : -.3, 1.45); if (app.mode === 'run' && app.chase) cam.ryaw += kx; }
+function pointer(dt, now, build, top) {
+  if (cur.hidden) { drop(); cur.hidden = false; if (!build || mx < 20) { mx = innerWidth / 2; my = innerHeight / 2; } }
+  if (thr) { thr = false; app.throttle = 0; }
+  const sp = Math.hypot(P.lx, P.ly), v = (180 + 900 * sp * sp) * dt; if (sp) { mx = cl(mx + P.lx * v, 0, innerWidth - 2); my = cl(my + P.ly * v, 0, innerHeight - 2); }
+  const dx = P.b[N.R] - P.b[N.L], dy = P.b[N.D] - P.b[N.U];
+  if (dx || dy) { if (hit('U') || hit('D') || hit('L') || hit('R') || now > rep) { const S = document.activeElement; rep = now + (hit('U') || hit('D') || hit('L') || hit('R') ? 380 : 120); if (lit && lit.type === 'range' && dx) { const s = +lit.step || 1; lit.value = +lit.value + dx * Math.max(s, ((+lit.max || 100) - (+lit.min || 0)) / 25); lit.dispatchEvent(new Event('input', {bubbles: true})); lit.dispatchEvent(new Event('change', {bubbles: true})); } else if (lit && lit === S && lit.tagName === 'SELECT' && dy) step(lit, dy); else hop(dx, dx ? 0 : dy); } }
+  const el = press ? null : hover(); if (sp || P.rx || P.ry || dx || dy || hit('TR')) fire(cap || (press ? press.el : over) || document.body, 'pointermove', press ? press.btn : 0); if (press && press.range && sp) setRange(press.range);
+  cur.style.left = mx + 'px'; cur.style.top = my + 'px';
+  // right stick: turn the view, or scroll whatever's under the cursor
+  const S = (P.rx || P.ry) && over && over.id !== 'cv' ? scrollable(over, P.ry) : null; if (S) { if (S[1]) S[0].scrollTop += P.ry * 900 * dt; else S[0].scrollLeft += (P.rx || P.ry) * 900 * dt; } else if (!top) look(dt);
+  if (P.r2 || P.l2) cam.dist = cl(cam.dist * Math.exp((P.l2 - P.r2) * 1.6 * dt), 4, 160);
+  if (hit('X') && !press) down(0); if (let_('X') && press && press.btn === 0) up();
+  if (hit('SQ') && !press && build && !top) down(2); if (let_('SQ') && press && press.btn === 2) up();
+  if (hit('O') && !back() && forced) end();
+  if (!top && build) { if (hit('TR')) tap('KeyR'); if (hit('L3')) tap('KeyF'); if (hit('R3')) tap('KeyM'); if (hit('L1')) $('tUndo').click(); if (hit('R1')) $('tRedo').click(); }
+  else if (!build && !top && hit('L3')) end();
+}
+function run(dt) {
+  const foot = isFoot(), re = UP.replay(); act(); look(dt);
+  if (foot) { for (const [c, on] of [['KeyW', P.ly < -.35], ['KeyS', P.ly > .35], ['KeyA', P.lx < -.35], ['KeyD', P.lx > .35], ['ShiftLeft', Math.hypot(P.lx, P.ly) > .93 || P.r2 > .4], ['ControlLeft', P.l2 > .4]]) key(c, on); kind = 'foot'; }
+  else if (kind === 'foot') { drop(); kind = ''; }
+  key('Space', P.b[N.X]); if (hit('TR')) tap('KeyF'); if (hit('R3')) tap('KeyC'); if (hit('L3')) { drop(); forced = true; return; }
+  key('KeyG', P.b[N.SQ]); key('KeyY', P.b[N.O]); if (re) { if (hit('O')) tap('Escape'); return; }
+  key('KeyQ', P.b[N.L1]); key('KeyE', P.b[N.R1]);
+  if (hit('L')) pick(-1); if (hit('R')) pick(1); if (hit('U')) chipPress(true); if (let_('U')) chipPress(false); if (hit('D')) tap('KeyH');
+}
+// the sticks and triggers go in on top of the keys, before steering help and easy flying have their say
+Naval.on('input', (s, a, dt) => {
+  if (!P.on || P.point || s !== app.sim || isFoot() || UP.replay() || W.Derby.frozen()) return; const I = s.input, y = -P.ly, S = s.structs[s.player];
+  I.steer = cl(I.steer + P.lx, -1, 1); I.roll = cl(I.roll + P.lx, -1, 1); I.pitch += y; I.stickP = cl(I.stickP + y, -1, 1); if (s.boat || s.hovercraft) I.yaw = cl(I.yaw + P.lx, -1, 1);
+  const go = P.r2 - P.l2, air = X.flyer || !s.ground;
+  if (air) { if (go) { a.throttle = cl(a.throttle + go * dt * .75, 0, 1); I.throttle = a.throttle; } if (X.wheels && !X.air && P.l2 > .3 && a.throttle < .02) I.brake = true; thr = false; }
+  else { I.drive = cl(I.drive + go, -1, 1); if (P.r2) { thr = true; a.throttle = I.throttle = P.r2; } else if (thr) { thr = false; a.throttle = I.throttle = 0; } }
+});
+function feel() {
+  const s = app.sim; if (app.mode !== 'run' || !s || app.paused) { shake0 = 0; return; } const k = s.shake || 0; if (k > shake0 + .12) rumble(cl(k * .9, .25, 1), 140 + k * 220); shake0 = k;
+  if (X.sim === s && X.alive < alive0) rumble(.8, 260); alive0 = X.alive; const m = UP.marks ? UP.marks.length : 0; if (m > marks0) rumble(.55, 160); marks0 = m;
+}
+UP.pad = P; requestAnimationFrame(frame);
+UP.help('Controller', 'Plug in or pair a PlayStation or Xbox controller and press a button. (Names here are PlayStation\'s: ✕ is A, ○ is B, □ is X, △ is Y on Xbox.)<br><b>Driving and boats:</b> left stick steers, <b>R2</b> goes, <b>L2</b> reverses, <b>✕</b> brakes. <b>Flying:</b> left stick pitches and rolls, <b>R2</b> and <b>L2</b> raise and lower the throttle, <b>L1</b> and <b>R1</b> yaw.<br><b>□</b> fires, <b>○</b> launches missiles, <b>△</b> gets in or out, right stick looks round, <b>R3</b> changes camera, D-pad down flips you upright. D-pad left and right choose one of the action buttons, up uses it.<br><b>On foot:</b> left stick walks (all the way to run), <b>✕</b> jumps, <b>L1</b> places and <b>R1</b> removes a block.<br><b>Building and menus:</b> left stick moves the cursor, D-pad hops between buttons, <b>✕</b> clicks or places, <b>□</b> removes, <b>△</b> turns the part, <b>L3</b> tips it, <b>R3</b> mirrors, <b>L1</b> and <b>R1</b> undo and redo, <b>R2</b> and <b>L2</b> zoom. <b>Create</b> or the touchpad swaps between building and testing; <b>Options</b> opens the menu; <b>L3</b> in a run gives you the cursor.');
+})(); } catch (e) { console.error('upgrade 20-gamepad.js:', e); }
 // ---- game/up/30-driving.js ----
 try { (function () {
 // Upgrades: tyres and the driver's dial. Skid marks, smoke or dust, and a screech wherever a tyre slides; steering that eases
@@ -26896,8 +27058,8 @@ Naval.on('input', (s, a, dt) => {
   I.pitch = cl(-((want - th) * 2.4 - om[2] * .9), -1, 1) - (rot ? 0 : a.trim * .5);
   if (!rot && Math.abs(phi) > .12 && !I.yaw) I.yaw = cl(phi * .25, -.3, .3);   // a little rudder into the turn
 });
-Naval.action({id: 'easyfly', label: 'Easy flying', key: 'Equal', cap: '=', when: s => X.flyer && X.wing >= 4 && s.ground && s.rho > 0, on: () => easy, press: () => { easy = !easy; UP.sv('wreckworks3d.easyfly', easy); UP.toast(easy ? 'Easy flying on: the stick sets your bank and climb, let go to level out' : 'Easy flying off: you have the controls'); }});
-UP.help('Flying', '<b>=</b> (or the Easy flying button) turns on easy flying: the stick sets how far you bank and how fast you climb, and letting go levels you out. In the flight display the green circle is where you\'re really going: keep it above the horizon line to climb. <b>STALL</b> means push the nose down and add throttle; <b>PULL UP</b> means the ground is a few seconds away. Every landing gets a score, best with a gentle, level touch.');
+Naval.action({id: 'easyfly', label: 'Easy flying', key: 'Backslash', cap: '\\', when: s => X.flyer && X.wing >= 4 && s.ground && s.rho > 0, on: () => easy, press: () => { easy = !easy; UP.sv('wreckworks3d.easyfly', easy); UP.toast(easy ? 'Easy flying on: the stick sets your bank and climb, let go to level out' : 'Easy flying off: you have the controls'); }});
+UP.help('Flying', '<b>Backslash</b> (or the Easy flying button) turns on easy flying: the stick sets how far you bank and how fast you climb, and letting go levels you out. In the flight display the green circle is where you\'re really going: keep it above the horizon line to climb. <b>STALL</b> means push the nose down and add throttle; <b>PULL UP</b> means the ground is a few seconds away. Every landing gets a score, best with a gentle, level touch.');
 function beep(f, len) {
   const S = W.Sound; if (!S || !S.ctx || !S.master || !app.sound) return;
   const c = S.ctx, o = c.createOscillator(), gn = c.createGain(), t = c.currentTime;
@@ -26989,12 +27151,13 @@ const cv = document.createElement('canvas'); cv.id = 'upDmg'; cv.width = cv.heig
 const g = cv.getContext('2d'), marks = []; let cam = null, simRef = null;
 // one mark per direction: a burst from the same place brightens it instead of piling up
 function mark(x, z, k) { const c = app.sim.com, a = Math.atan2(z - c[2], x - c[0]); for (const m of marks) { if (Math.abs(Math.atan2(Math.sin(m.a - a), Math.cos(m.a - a))) < .35) { m.x = x; m.z = z; m.a = a; m.k = Math.min(1, m.k + k * .5); m.life = 1.5; return; } } marks.push({x, z, a, k: Math.min(1, k), life: 1.5}); if (marks.length > 8) marks.shift(); }
+UP.marks = marks;
 Naval.on('explode', (s, x, y, z, R) => { if (s !== app.sim || app.mode !== 'run' || !s.com) return; const d = Math.hypot(x - s.com[0], y - s.com[1], z - s.com[2]); if (d < Math.max(9, R * 4) && d > 1) mark(x, z, .3 + R / d); });
 // shots: the hit block's damage carries who fired; point at them, or at the side it struck if nobody's known
 const hurt0 = Sim.prototype.hurt; let hurtT = 0;
 Sim.prototype.hurt = function (b, amt, src) {
   const r = hurt0.call(this, b, amt, src);
-  if (this === app.sim && src && src.by && src.by !== this.me && amt > .02 && this.time - hurtT > .08) {
+  if (this === app.sim && src && (src.sid !== undefined && src.sid >= 0 ? src.sid !== this.player : src.by && src.by !== this.me) && amt > .02 && this.time - hurtT > .08) {
     const B = this.blocks[b]; if (B && B.sid === this.player) { hurtT = this.time; const n = B.n[0]; let x = this.px[n], z = this.pz[n]; const S = src.sid !== undefined ? this.structs[src.sid] : null, p = S && this.targetPos ? this.targetPos(src.sid) : null; if (p) { x = p[0]; z = p[2]; } mark(x, z, .25 + Math.min(.5, amt * .3)); }
   }
   return r;
@@ -27050,15 +27213,19 @@ Naval.on('frame', (s, dt) => {
     const g = s.terrain.h(d.p[0], d.p[2]), turning = d.wh.filter(w => s.nf[w.hubA] & NF_ALIVE && s.ns[w.hubA] === C.sid).length;
     if (d.up < .5 || d.p[1] - g > 2.6 || turning < 2) continue;   // needs wheels, and needs them on the ground
     const hd = Math.atan2(d.f[2], d.f[0]), sp = d.v[0] * Math.cos(hd) + d.v[2] * Math.sin(hd), r = Math.hypot(d.p[0], d.p[2]); d.t -= dt;
+    // the two keenest left always come for you, so sitting still is no way to win
+    const keen = !Derby.meOut() && s.com && cars.filter(o => !o.out && D.get(o).n && D.get(o).T[2] > d.T[2]).length < 2;
     if ((d.think -= dt) <= 0) {   // who next: near ones first, a taste for you, and not everybody on the same car
-      d.think = 1.2 + Math.random(); let bw = -1; d.tgt = null; const opts = cars.filter(o => o !== C && !o.out && D.get(o).n).map(o => [D.get(o).p, 1, o]); if (!Derby.meOut() && s.com) opts.push([s.com, d.T[2], 'me']);
+      d.think = 1.2 + Math.random(); let bw = -1; d.tgt = null; const opts = cars.filter(o => !keen && o !== C && !o.out && D.get(o).n).map(o => [D.get(o).p, 1, o]); if (!Derby.meOut() && s.com) opts.push([s.com, d.T[2], 'me']);
       for (const [p, k, o] of opts) { const crowd = [...D.values()].filter(q => q !== d && q.who === o).length, w = k / (12 + Math.hypot(p[0] - d.p[0], p[2] - d.p[2])) / (1 + crowd * .8) * (.7 + Math.random() * .6); if (w > bw) { bw = w; d.who = o; d.tgt = o === 'me' ? () => s.com : () => D.get(o).p; } }
     }
     let tx = 0, tz = 0; if (d.tgt) { const p = d.tgt(); tx = p[0]; tz = p[2]; } if (r > 47 && Math.cos(Math.atan2(d.p[2], d.p[0]) - hd) > .2) { tx = tz = 0; }
     const dist = Math.hypot(tx - d.p[0], tz - d.p[2]), err = wrap(Math.atan2(tz - d.p[2], tx - d.p[0]) - hd);
+    // pushing does nothing: once it's had its hit, it backs off for another run-up
+    if (d.mode === 'go') { d.lean = d.tgt && dist < 6.5 && r < 52 ? (d.lean || 0) + dt : 0; if (d.lean > .9) { d.lean = 0; d.mode = 'back'; d.t = 1.8 + Math.random() * .9; d.turn = Math.random() < .5 ? -.35 : .35; } }
     if (d.mode === 'go') { d.stuck = Math.abs(sp) < 1.6 ? d.stuck + dt : 0; if (d.stuck > .55 && d.was) { d.mode = 'back'; d.t = .9 + Math.random() * .8; d.turn = Math.random() < .5 ? -1 : 1; d.stuck = 0; } else if (dist < 14 && Math.abs(err) > 1.9) { d.mode = 'back'; d.t = 1; d.turn = err > 0 ? -1 : 1; } }
     else if (d.t <= 0) { d.mode = 'go'; d.stuck = -.7; }
-    d.was = true; const back = d.mode === 'back', want = back ? -8 : d.T[1] * (Math.abs(err) > 1 ? .5 : 1), acc = Math.max(-9, Math.min(8 * d.T[0], (want - sp) * 3)) * Math.min(1, turning / 3);
+    d.was = true; const back = d.mode === 'back', want = back ? -10 : d.T[1] * (Math.abs(err) > 1 ? .5 : 1), acc = Math.max(-9, Math.min(8 * d.T[0], (want - sp) * 3)) * Math.min(1, turning / 3);
     // turns like a car: only while rolling, tighter when slow
     const wr = Math.max(-1.7, Math.min(1.7, back ? d.turn * 1.1 : err * 2.4)) * Math.min(1, Math.abs(sp) / 3.5 + .12), have = yaw(s, d), dw = Math.max(-7 * dt, Math.min(7 * dt, wr - have)), c = Math.cos(hd), q = Math.sin(hd), side = -d.v[0] * q + d.v[2] * c, grip = -Math.max(-7 * dt, Math.min(7 * dt, side * dt * 4));
     const ax = acc * dt * c - grip * q, az = acc * dt * q + grip * c;
@@ -27071,59 +27238,85 @@ UP.derby = () => [...D.values()].map(d => ({p: d.p.map(Math.round), sp: Math.rou
 })(); } catch (e) { console.error('upgrade 55-derby.js:', e); }
 // ---- game/up/60-photo.js ----
 try { (function () {
-// Upgrades: photo mode. The camera button hides every panel and readout so only the world and your build are left;
-// "Take photo" saves a PNG of exactly that, at the screen's full sharpness. Esc or Exit brings everything back.
-const W = window.__ww, app = W.app, view = W.view, $ = id => document.getElementById(id);
+// Upgrades: photo mode. Everything but the world disappears; frame the shot (drag to look round, scroll to move in, zoom,
+// tilt, height), choose the light and a look, and save it at up to twice the screen's sharpness. The picture is exactly
+// what's on screen. Esc puts everything back as it was, the time of day included.
+const W = window.__ww, app = W.app, view = W.view, cv = $id('cv');
+function $id(i) { return document.getElementById(i); }
+const LOOKS = [['Natural', ''], ['Vivid', 'saturate(1.45) contrast(1.08)'], ['Film', 'sepia(.22) saturate(1.15) contrast(1.06) brightness(1.04)'], ['Cold', 'saturate(.8) hue-rotate(-12deg) brightness(1.03) contrast(1.08)'], ['Old photo', 'sepia(.85) contrast(1.1) brightness(.97)'], ['Black and white', 'grayscale(1) contrast(1.22)']];
 const css = document.createElement('style');
 css.textContent = `
 #app.upPhoto > *:not(#cv):not(#upPhotoBar):not(#toast) { visibility: hidden !important; }
-#upPhotoBar { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 30; display: flex; gap: 8px; padding: 8px; border-radius: 8px; background: rgba(13,17,21,.72); border: 1px solid var(--line); transition: opacity .3s; }
-#upPhotoBar.dim { opacity: .18; } #upPhotoBar:hover { opacity: 1; }
-#upPhotoBar button { font-size: 15px; letter-spacing: .08em; text-transform: uppercase; padding: 9px 14px; border-radius: 4px; border: 1px solid var(--line); background: var(--panel2); }
+#upPhotoBar { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 30; width: min(640px, calc(100vw - 20px)); box-sizing: border-box; padding: 10px 12px; border-radius: 8px; background: rgba(13,17,21,.8); border: 1px solid var(--line); transition: opacity .3s; }
+#upPhotoBar.dim { opacity: .12; } #upPhotoBar:hover, #upPhotoBar:focus-within:not(.dim) { opacity: 1; }
+#upPhotoBar .sl { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px 14px; margin-bottom: 9px; } #upPhotoBar label { font: 500 11px var(--f-mono); color: #b9c4cd; display: block; } #upPhotoBar input { width: 100%; margin: 3px 0 0; accent-color: var(--amber); height: 22px; }
+#upPhotoBar .bt { display: flex; gap: 7px; flex-wrap: wrap; } #upPhotoBar button { flex: 1 1 auto; min-height: 38px; font-size: 14px; letter-spacing: .06em; text-transform: uppercase; padding: 6px 11px; border-radius: 4px; border: 1px solid var(--line); background: var(--panel2); white-space: nowrap; }
 #upPhotoBar button.go { background: var(--amber); color: var(--amber-ink); border-color: var(--amber); }
-#upFlash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; z-index: 31; transition: opacity .35s; }`;
+#upFlash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; z-index: 31; }
+@media (max-width: 560px) { #upPhotoBar .sl { grid-template-columns: 1fr 1fr; } }`;
 document.head.appendChild(css);
 const bar = document.createElement('div'); bar.id = 'upPhotoBar'; bar.hidden = true;
-bar.innerHTML = '<button class="go" id="upShot">Take photo</button><button id="upPPause">Pause</button><button id="upPExit">Exit</button>';
-$('app').appendChild(bar);
+bar.innerHTML = `<div class="sl"><label>Zoom<input type="range" id="upPZoom" min="0" max="100" value="0"></label><label>Tilt<input type="range" id="upPTilt" min="-45" max="45" value="0"></label><label>Height<input type="range" id="upPHigh" min="-100" max="100" value="0"></label><label id="upPTimeL">Time of day<input type="range" id="upPTime" min="0" max="99" value="25"></label></div>
+<div class="bt"><button class="go" id="upShot">Take photo</button><button id="upPPause">Pause</button><button id="upPLook">Look: Natural</button><button id="upPBig">Size: 1x</button><button id="upPExit">Exit</button></div>`;
+$id('app').appendChild(bar);
 const flash = document.createElement('div'); flash.id = 'upFlash'; document.body.appendChild(flash);
-let on = false, wasPaused = false, dimT = 0;
-const pauseBtn = $('bPause');
-function setPaused(p) { if (!!app.paused !== p && pauseBtn) pauseBtn.click(); $('upPPause').textContent = app.paused ? 'Play' : 'Pause'; }
+let on = false, wasPaused = false, dimT = 0, look = 0, big = false, zoom = 1, tilt = 0, high = 0, fov0 = 55, sky0 = null, timed = false;
+const wake = ms => { clearTimeout(dimT); bar.classList.remove('dim'); dimT = setTimeout(() => bar.classList.add('dim'), ms); };
+const label = () => { $id('upPPause').textContent = app.paused ? 'Play' : 'Pause'; $id('upPLook').textContent = 'Look: ' + LOOKS[look][0]; $id('upPBig').textContent = 'Size: ' + (big ? '2x' : '1x'); };
+function setPaused(p) { if (!!app.paused !== p) $id('bPause').click(); label(); }
+function frameUp() { for (const [i, v] of [['upPZoom', 0], ['upPTilt', 0], ['upPHigh', 0]]) $id(i).value = v; zoom = 1; tilt = high = 0; }
 function enter() {
-  if (app.mode !== 'run') W.setMode('run');
-  on = true; wasPaused = !!app.paused; $('app').classList.add('upPhoto'); bar.hidden = false; bar.classList.remove('dim');
-  $('upPPause').textContent = app.paused ? 'Play' : 'Pause'; clearTimeout(dimT); dimT = setTimeout(() => bar.classList.add('dim'), 2500);
+  if (on) return; if (app.mode !== 'run') W.setMode('run');
+  on = true; wasPaused = !!app.paused; view.applyView(); fov0 = view.camera.fov; frameUp(); look = 0; timed = false; sky0 = UP.sky.peek();
+  const sc = W.SCENES[app.scene] || {}; $id('upPTimeL').hidden = !!(view.space || sc.planet); cv.style.filter = '';
+  $id('upPTime').value = Math.round((sky0.cyc ? sky0.ph : {day: .27, sunset: .55, night: .78}[sky0.tod] || .27) * 100);
+  $id('app').classList.add('upPhoto'); bar.hidden = false; label(); wake(6000);
 }
-function exit() { on = false; $('app').classList.remove('upPhoto'); bar.hidden = true; setPaused(wasPaused); }
+function exit() {
+  if (!on) return; on = false; clearTimeout(dimT); $id('app').classList.remove('upPhoto'); bar.hidden = true; cv.style.filter = ''; view.applyView();
+  if (timed) UP.sky.back(sky0); setPaused(wasPaused);
+}
+Naval.on('camera', c => {
+  if (!on) return; c.fov = 2 * Math.atan(Math.tan(fov0 * Math.PI / 360) / zoom) * 180 / Math.PI; c.updateProjectionMatrix();
+  if (high) { c.position.y += high; const s = app.sim, g = s && s.ground ? s.terrain.h(c.position.x, c.position.z) + .4 : -1e9; if (c.position.y < g) c.position.y = g; if (!app.cockpit && s && s.com) c.lookAt(W.cam.tx, W.cam.ty, W.cam.tz); }
+  if (tilt) c.rotateZ(tilt); c.updateMatrixWorld();
+});
+const draw = () => { if (view.sceneKey === 'world' && typeof World !== 'undefined' && view.env && view.env.visible) World.render(view); else view.renderer.render(view.scene, view.camera); };
 function shoot() {
-  // draw a fresh frame and read it straight back, before the browser clears the drawing buffer
-  let url = '';
+  const R = view.renderer, pr = R.getPixelRatio(), k = big ? Math.min(2, 8000 / (view.w * pr), 8000 / (view.h * pr)) : 1, out = document.createElement('canvas');
+  // draw a fresh frame and copy it at once, before the browser clears the drawing buffer; the look is painted in as it's copied
   try {
-    if (view.sceneKey === 'world' && typeof World !== 'undefined' && view.env && view.env.visible) World.render(view); else view.renderer.render(view.scene, view.camera);
-    url = view.renderer.domElement.toDataURL('image/png');
-  } catch (e) { UP.toast('Couldn\'t take the photo'); return; }
-  const bin = atob(url.split(',')[1]), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
-  const blob = new Blob([u8], {type: 'image/png'}), a = document.createElement('a'), d = new Date();
-  const sc = (W.SCENES[app.scene] && W.SCENES[app.scene].n || 'Wreckworks').replace(/[^\w ]+/g, '').trim().replace(/ +/g, '-');
-  a.href = URL.createObjectURL(blob); a.download = `wreckworks-${sc}-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}${String(d.getSeconds()).padStart(2, '0')}.png`;
-  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+    if (k > 1) { R.setPixelRatio(pr * k); R.setSize(view.w, view.h, false); } draw();
+    out.width = cv.width; out.height = cv.height; const g = out.getContext('2d'); if (LOOKS[look][1]) g.filter = LOOKS[look][1]; g.drawImage(cv, 0, 0);
+  } catch (e) { UP.toast('Couldn\'t take the photo'); return null; } finally { if (k > 1) { R.setPixelRatio(pr); R.setSize(view.w, view.h, false); draw(); } }
+  const d = new Date(), z = n => String(n).padStart(2, '0'), sc = (W.SCENES[app.scene] && W.SCENES[app.scene].n || 'Wreckworks').replace(/[^\w ]+/g, '').trim().replace(/ +/g, '-');
+  out.toBlob(b => {
+    if (!b) { UP.toast('Couldn\'t save the photo'); return; } const a = document.createElement('a'); a.href = URL.createObjectURL(b);
+    a.download = `wreckworks-${sc}-${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.png`; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+    UP.toast(`Photo saved (${out.width} x ${out.height})`);
+  }, 'image/png');
   flash.style.transition = 'none'; flash.style.opacity = '.8'; requestAnimationFrame(() => { flash.style.transition = 'opacity .35s'; flash.style.opacity = '0'; });
-  UP.toast('Photo saved');
+  return out;
 }
-$('upShot').onclick = shoot; $('upPExit').onclick = exit; $('upPPause').onclick = () => setPaused(!app.paused);
-bar.addEventListener('pointerenter', () => { clearTimeout(dimT); bar.classList.remove('dim'); });
-bar.addEventListener('pointerleave', () => { clearTimeout(dimT); dimT = setTimeout(() => bar.classList.add('dim'), 1500); });
-const tr = document.querySelector('#top .top-r');
-const b = document.createElement('button'); b.className = 'ic'; b.id = 'bPhoto'; b.title = 'Photo mode: hide everything and take a picture'; b.setAttribute('aria-label', 'Photo mode');
+$id('upPZoom').oninput = e => { zoom = Math.pow(8, e.target.value / 100); wake(4000); };
+$id('upPTilt').oninput = e => { const v = +e.target.value; tilt = Math.abs(v) < 2 ? 0 : -v * Math.PI / 180; wake(4000); };
+$id('upPHigh').oninput = e => { const v = e.target.value / 100; high = Math.sign(v) * v * v * Math.max(6, W.cam.dist * 1.6); wake(4000); };
+$id('upPTime').oninput = e => { timed = true; UP.sky.phase(e.target.value / 100); wake(4000); };
+$id('upPLook').onclick = () => { look = (look + 1) % LOOKS.length; cv.style.filter = LOOKS[look][1]; label(); wake(4000); };
+$id('upPBig').onclick = () => { big = !big; label(); wake(4000); };
+$id('upShot').onclick = shoot; $id('upPExit').onclick = exit; $id('upPPause').onclick = () => setPaused(!app.paused);
+bar.addEventListener('pointerenter', () => { clearTimeout(dimT); bar.classList.remove('dim'); }); bar.addEventListener('pointerdown', () => wake(6000)); bar.addEventListener('pointerleave', () => wake(1500));
+const b = document.createElement('button'); b.className = 'ic'; b.id = 'bPhoto'; b.title = 'Photo mode: hide everything, frame the shot and save a picture'; b.setAttribute('aria-label', 'Photo mode');
 b.innerHTML = '<svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
-tr.insertBefore(b, $('bPause')); b.onclick = enter;
+document.querySelector('#top .top-r').insertBefore(b, $id('bPause')); b.onclick = enter;
 addEventListener('keydown', e => {
   if (!on) return;
   if (e.code === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); exit(); }
   else if (e.code === 'Enter' || e.code === 'NumpadEnter') { e.preventDefault(); e.stopImmediatePropagation(); shoot(); }
 }, true);
-UP.photo = {enter, exit, shoot};
+// leaving the run or changing place ends the shoot
+Naval.on('view', v => { if (on && app.mode !== 'run') exit(); });
+UP.photo = {enter, exit, shoot, on: () => on};
 })(); } catch (e) { console.error('upgrade 60-photo.js:', e); }
 // ---- game/up/60-sky.js ----
 try { (function () {
@@ -27216,7 +27409,7 @@ $('sTod').appendChild(btn); const css = document.createElement('style'); css.tex
 const sync = () => $('sTod').classList.toggle('cyc', cyc); sync();
 btn.onclick = e => { e.stopPropagation(); cyc = true; UP.sv('wreckworks3d.daycycle', true); sync(); tick = 0; UP.toast('A full day now takes 12 minutes'); };
 $('sTod').addEventListener('click', e => { if (e.target === btn || !e.target.dataset.tod) return; if (cyc) { cyc = false; WorldSky.mix = null; UP.sv('wreckworks3d.daycycle', false); sync(); view.setTime(app.tod); } }, true);
-UP.sky = {phase(p) { cyc = p !== null; if (p === null) { WorldSky.mix = null; view.setTime(app.tod); } else { ph = p; setPhase(p); tick = .5; } }};
+UP.sky = {peek: () => ({cyc, ph, tod: app.tod}), back(o) { cyc = o.cyc; ph = o.ph; if (cyc) setPhase(ph); else { WorldSky.mix = null; view.setTime(app.tod); } }, phase(p) { cyc = p !== null; if (p === null) { WorldSky.mix = null; view.setTime(app.tod); } else { ph = p; setPhase(p); tick = .5; } }};
 let key = '', T = 0;
 Naval.on('view', (v, s, dt) => {
   const sc = W.SCENES[v.sceneKey] || {}, run = app.mode === 'run', pl = sc.planet; T += dt || 0;

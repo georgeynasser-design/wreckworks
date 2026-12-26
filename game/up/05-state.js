@@ -2,19 +2,19 @@
 // and tyres. Measured from its lowest part, so a tall ship at rest isn't "20 m up" and a car with a spoiler isn't a plane.
 const W = window.__ww, app = W.app;
 const X = UP.now = {sim: null, gap: 0, low: 0, air: false, airT: 0, gndT: 9, flyer: false, wheels: 0, wet: false, n0: 0, alive: 0, t: 0};
-UP.foot = () => typeof Chars !== 'undefined' && !!Chars.on || !!(app.sim && app.sim.structs && app.sim.structs[app.sim.player] && !app.sim.structs[app.sim.player].blocks.length);
+UP.foot = () => !!W.Chars.on || !!(app.sim && app.sim.structs && app.sim.structs[app.sim.player] && !app.sim.structs[app.sim.player].blocks.length);
 UP.replay = () => typeof Replay !== 'undefined' && !!Replay.on;
 let kindT = 0;
 // flies: a rotor, a balloon, or real thrust with enough wing (or enough push to lift itself)
 function flies(s, L) {
-  let wing = 0, T = 0, m = 0;
+  let wing = 0, T = 0, m = 0, U = 0;
   for (const b of L) {
     const B = s.blocks[b]; if (B.dead) continue; const bt = B.bt; for (const i of B.n) m += s.nm[i];
-    if (bt.crotor || bt.rotor || bt.balloon) { X.wing = 9; return true; }
+    if (bt.crotor || bt.eng === 'rotor' || bt.balloon) { X.wing = 9; return true; }
     if (bt.aero || bt.cwing) wing++; if (bt.tjet) T += 2e4;
   }
-  for (const e of s.engines) if (!s.blocks[e.b].dead && s.blocks[e.b].sid === s.player && !s.blocks[e.b].bt.naval) T += Math.abs(e.T || 0);
-  X.wing = wing; return T > 0 && (wing >= 4 || T > m * 8);
+  for (const e of s.engines) if (!s.blocks[e.b].dead && s.blocks[e.b].sid === s.player && !s.blocks[e.b].bt.naval && e.type !== 'marine') { const t = Math.abs(e.T || 0), d = DIRS[e.rot]; T += t; if (d && Math.abs(d[1]) > .5) U += t; }
+  X.wing = wing; return T > 0 && (wing >= 4 || U > m * 8);   // without wings it has to be able to push itself up
 }
 Naval.on('after', (s, dt) => {
   if (s !== app.sim || !(dt > 0)) return;

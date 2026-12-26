@@ -348,7 +348,7 @@ function aimFor(sim, T) {
   const K = T.K, p = T.p;
   if (T.decoy) {
     const D = T.decoy; if (!(Naval.decoys || []).includes(D)) { T.decoy = null; T.fool = 5; T.srch = true; T.tgt = -1; T.wire = false; return null; }
-    if (hyp(D.p[0] - p[0], D.p[1] - p[1], D.p[2] - p[2]) < 4) { if (T.ran > K.arm && Math.random() < .6) T.shot = true; T.decoy = null; T.fool = 6; T.srch = true; T.tgt = -1; T.wire = false; return null; }   // it often goes off there
+    if (hyp(D.p[0] - p[0], D.p[1] - p[1], D.p[2] - p[2]) < 4) { if (T.ran > K.arm && Math.random() < .35) T.shot = true; T.decoy = null; T.fool = 6; T.srch = true; T.tgt = -1; T.wire = false; return null; }   // it sometimes goes off there
     AIM[0] = D.p[0]; AIM[1] = Math.min(D.p[1], sim.water - 1.5); AIM[2] = D.p[2]; return AIM;
   }
   if (T.tgt >= 0) {
@@ -403,7 +403,8 @@ function stepTorp(sim, N, T, dt) {
     T.lis = .22;
     if (!T.decoy && Naval.decoys) for (const D of Naval.decoys) {
       if (!D || D.kind !== 'noise' || !D.p || D.sid === T.sid || T.seen.has(D)) continue; const x = D.p[0] - p[0], z = D.p[2] - p[2], d = hyp(x, z); if (d > 230 || (x * Math.cos(T.yaw) + z * Math.sin(T.yaw)) / (d || 1) < .15) continue;
-      T.seen.add(D); if (Math.random() < K.fool) { T.decoy = D; T.wire = false; break; }
+      // it wises up: each noisemaker after the first is half as likely to work, and so is any when the real hull is close and loud
+      const n = T.seen.size, q = T.tgt >= 0 ? Naval.body(sim, T.tgt) : null, close = q && hyp(q.c[0] - p[0], q.c[2] - p[2]) < 40; T.seen.add(D); if (Math.random() < K.fool * Math.pow(.45, n) * (close ? .5 : 1)) { T.decoy = D; T.wire = false; break; }
     }
     if (T.tgt < 0 && !T.decoy && T.fool <= 0 && !K.straight && T.ran > 5) { const s = listen(sim, T); if (s >= 0) { T.tgt = s; T.at = null; T.srch = false; T.last = null; } }
     if (T.tgt < 0 && !T.at && !T.srch && T.ran > 550 && !K.straight) T.srch = true;
@@ -813,7 +814,8 @@ PRESETS.subhunter = {n: 'Submarine hunter', make() {
   const f = P();
   f.box('hull', -8, 7, 0, 0, -1, 1).box('hull', 8, 9, 0, 0, 0, 0).box('hull', -8, 7, 1, 1, -2, 2).box('hull', 8, 9, 1, 1, -1, 1)('hull', 10, 1, 0);
   f.box('keel', -4, 3, -1, -1, 0, 0);
-  f('screw', -9, 0, -1, 0)('screw', -9, 0, 1, 0)('rudder', -9, 0, 0, 2);
+  for (const k of [-2, 2]) f.box('hull', -8, -5, 0, 0, k, k)('bigscrew', -9, 0, k, 0);   // fast enough to run a submarine down
+  f('rudder', -9, 0, 0, 2);
   f('helm', 2, 2, 0)('radar', 1, 3, 0)('hull', 1, 2, 0)('sonar', 5, -1, 0)('hedgehog', 6, 2, 0, 0)('asroc', 4, 2, 0, 0);
   f('dcrack', -8, 2, -1, 2)('dcrack', -8, 2, 1, 2)('dcgun', -4, 2, -2, 5)('dcgun', -4, 2, 2, 4)('deckt', -2, 2, 0, 0)('noisemaker', -6, 2, 0);
   return f.cells();

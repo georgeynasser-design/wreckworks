@@ -12,12 +12,13 @@ const cv = document.createElement('canvas'); cv.id = 'upDmg'; cv.width = cv.heig
 const g = cv.getContext('2d'), marks = []; let cam = null, simRef = null;
 // one mark per direction: a burst from the same place brightens it instead of piling up
 function mark(x, z, k) { const c = app.sim.com, a = Math.atan2(z - c[2], x - c[0]); for (const m of marks) { if (Math.abs(Math.atan2(Math.sin(m.a - a), Math.cos(m.a - a))) < .35) { m.x = x; m.z = z; m.a = a; m.k = Math.min(1, m.k + k * .5); m.life = 1.5; return; } } marks.push({x, z, a, k: Math.min(1, k), life: 1.5}); if (marks.length > 8) marks.shift(); }
+UP.marks = marks;
 Naval.on('explode', (s, x, y, z, R) => { if (s !== app.sim || app.mode !== 'run' || !s.com) return; const d = Math.hypot(x - s.com[0], y - s.com[1], z - s.com[2]); if (d < Math.max(9, R * 4) && d > 1) mark(x, z, .3 + R / d); });
 // shots: the hit block's damage carries who fired; point at them, or at the side it struck if nobody's known
 const hurt0 = Sim.prototype.hurt; let hurtT = 0;
 Sim.prototype.hurt = function (b, amt, src) {
   const r = hurt0.call(this, b, amt, src);
-  if (this === app.sim && src && src.by && src.by !== this.me && amt > .02 && this.time - hurtT > .08) {
+  if (this === app.sim && src && (src.sid !== undefined && src.sid >= 0 ? src.sid !== this.player : src.by && src.by !== this.me) && amt > .02 && this.time - hurtT > .08) {
     const B = this.blocks[b]; if (B && B.sid === this.player) { hurtT = this.time; const n = B.n[0]; let x = this.px[n], z = this.pz[n]; const S = src.sid !== undefined ? this.structs[src.sid] : null, p = S && this.targetPos ? this.targetPos(src.sid) : null; if (p) { x = p[0]; z = p[2]; } mark(x, z, .25 + Math.min(.5, amt * .3)); }
   }
   return r;

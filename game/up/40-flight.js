@@ -33,8 +33,8 @@ Naval.on('input', (s, a, dt) => {
   I.pitch = cl(-((want - th) * 2.4 - om[2] * .9), -1, 1) - (rot ? 0 : a.trim * .5);
   if (!rot && Math.abs(phi) > .12 && !I.yaw) I.yaw = cl(phi * .25, -.3, .3);   // a little rudder into the turn
 });
-Naval.action({id: 'easyfly', label: 'Easy flying', key: 'Equal', cap: '=', when: s => X.flyer && X.wing >= 4 && s.ground && s.rho > 0, on: () => easy, press: () => { easy = !easy; UP.sv('wreckworks3d.easyfly', easy); UP.toast(easy ? 'Easy flying on: the stick sets your bank and climb, let go to level out' : 'Easy flying off: you have the controls'); }});
-UP.help('Flying', '<b>=</b> (or the Easy flying button) turns on easy flying: the stick sets how far you bank and how fast you climb, and letting go levels you out. In the flight display the green circle is where you\'re really going: keep it above the horizon line to climb. <b>STALL</b> means push the nose down and add throttle; <b>PULL UP</b> means the ground is a few seconds away. Every landing gets a score, best with a gentle, level touch.');
+Naval.action({id: 'easyfly', label: 'Easy flying', key: 'Backslash', cap: '\\', when: s => X.flyer && X.wing >= 4 && s.ground && s.rho > 0, on: () => easy, press: () => { easy = !easy; UP.sv('wreckworks3d.easyfly', easy); UP.toast(easy ? 'Easy flying on: the stick sets your bank and climb, let go to level out' : 'Easy flying off: you have the controls'); }});
+UP.help('Flying', '<b>Backslash</b> (or the Easy flying button) turns on easy flying: the stick sets how far you bank and how fast you climb, and letting go levels you out. In the flight display the green circle is where you\'re really going: keep it above the horizon line to climb. <b>STALL</b> means push the nose down and add throttle; <b>PULL UP</b> means the ground is a few seconds away. Every landing gets a score, best with a gentle, level touch.');
 function beep(f, len) {
   const S = W.Sound; if (!S || !S.ctx || !S.master || !app.sound) return;
   const c = S.ctx, o = c.createOscillator(), gn = c.createGain(), t = c.currentTime;
