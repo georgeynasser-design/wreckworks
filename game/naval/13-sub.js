@@ -392,6 +392,31 @@ const Scope = {
 // ---------- the camera under water ----------
 // Below with the boat, above when she's up, and never in the band where the waves wash over the lens.
 let camUnder = false;
+// one you can walk around in: a control room with windows, a bulkhead with a doorway, and an engine room (game/up/85-aboard.js)
+PRESETS.walksub = {n: 'Walk-in submarine', make() {
+  const f = P();
+  for (let i = -6; i <= 5; i++) {
+    f.box('phull', i, i, -1, -1, -1, 1).box('phull', i, i, 2, 2, -1, 1);
+    for (const k of [-2, 2]) { f.box('phull', i, i, 0, 1, k, k); if (i % 2 || i === -6) f('phull', i, -1, k)('phull', i, 2, k); }
+  }
+  for (const i of [2, 4]) for (const k of [-2, 2]) f('bglass', i, 1, k);                  // windows
+  f.box('phull', 6, 6, 0, 1, -1, 1).box('phull', -7, -7, 0, 1, -1, 1);                    // the ends of the rooms
+  f.box('bulkhead', -1, -1, 0, 1, -1, -1).box('bulkhead', -1, -1, 0, 1, 1, 1);            // the doorway is between them
+  // control room: the helm up front, sonar and depth keeper either side
+  f('hatch', 3, 2, 0, 1);                                                                 // up to the deck
+  f('conn', 5, 0, 0)('sonar', 5, 0, -1)('trimctl', 5, 0, 1);
+  // engine room: air, pumps
+  f('airflask', -6, 0, -1)('airflask', -6, 0, 1)('pump', -3, 0, -1)('pump', -3, 0, 1);
+  // ballast fore and aft of the rooms, then the bow with its tubes and the tail
+  for (const [i, e] of [[7, 8], [-8, -9]]) { f.box('bballast', i, i, 0, 0, -1, 1)('bballast', i, 1, 0); f('phull', i, 1, -1)('phull', i, 1, 1); f('phull', e, 0, 0)('phull', e, 1, 0); }
+  f('nose', 9, 0, 0)('nose', 9, 1, 0)('torptube', 8, 0, 1)('torptube', 8, 0, -1);
+  f('taper', -9, 0, 1, 2)('taper', -9, 0, -1, 2)('taper', -10, 1, 0, 2)('pumpjet', -10, 0, 0)('pumpjet', -9, 1, 1)('pumpjet', -9, 1, -1);
+  // the sail
+  f.box('phull', 0, 2, 3, 3, 0, 0)('phull', 1, 4, 0)('phull', 0, 4, 0)('periscope', 1, 5, 0);
+  for (const k of [-2, 2]) f('diveplane', 7, 0, k)('diveplane', -8, 0, k);
+  f('rudder', -9, 2, 0, 2)('rudder', -9, -1, 0, 2);
+  return f.cells();
+}};
 Naval.on('camera', (c, s, app, dt) => {
   if (Scope.on && Scope.camera(c, s)) return;
   if (!(s.water > -1e8) || app.cockpit) return;

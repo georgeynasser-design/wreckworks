@@ -29,6 +29,7 @@ Metres, kilograms, seconds, newtons. A block is a 1 m cube. y is up; a vehicle's
 | `17-sensors.js` | Radar, sonar, cloaking, jamming, decoys, the scope | radar bigradar sonar towsonar cloak jammer chaff noisemaker buoyrack; rampanel and anechoic behaviour |
 | `18-ocean.js` | How the sea looks and sounds | none: waves, foam, wakes, underwater light, bubbles, spray, all naval sound |
 | `19-battle.js` | The naval scene, computer-run ships, the battle game | none |
+| `20-hatch.js` | Hatches: opening, the lid, ladders, doors two high | hatch |
 
 Every module also adds one or two `PRESETS` that show off its parts (`PRESETS.key = {n: 'Name', make() { const f = P(); ...; return f.cells(); }}`), under 160 blocks each, tested to float upright, drive and not fall apart. Battle's go in its own fleet list as well.
 

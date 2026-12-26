@@ -106,6 +106,7 @@ const Naval = {
   add('greekfire', {n: 'Greek fire', cat: W, mat: 'steel', m: 80, vol: .2, wpn: 'greek', dir: 1, turret: 1, mount: 1, col: '#e0672e', d: 'Burning oil that floats and keeps burning on the water. Hold G.'});
   add('seagun',    {n: 'Coil lance', cat: W, mat: 'titan', m: 180, vol: .15, wpn: 'lance', dir: 1, turret: 1, mount: 1, col: '#6f86ff', d: 'A naval railgun that works underwater too. Charge with G, let go to fire; the slug leaves a trail of steam.'});
   add('kraken',    {n: 'Kraken call', cat: W, mat: 'rubber', m: 200, vol: .4, wpn: 'kraken', col: '#7a46c8', d: 'Something large answers. Tentacles rise round whatever you\'ve locked and drag it under. Once every 90 s.'});
+  add('hatch',     {n: 'Hatch', cat: N, mat: 'titan', m: 70, vol: .5, tile: 58, wt: 1, hatch: 1, crush: 260, dir: 1, defRot: 1, col: '#c0392b', d: 'A watertight door for a deck, a hull side or a bulkhead: arrow points out. Walking about inside, look at it and press E to open or shut it, and hold Space to climb. Two stacked in a wall make a door. Leave it open under water and she floods.'});
 }
 
 // ---------- the sea ----------
