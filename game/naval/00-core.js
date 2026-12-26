@@ -227,7 +227,7 @@ Naval.dock = function () {
   const small = innerWidth <= 520, gap = small ? 6 : 8, x0 = small ? 10 : 12, y0 = (h && h.offsetHeight ? h.offsetTop + h.offsetHeight : 98) + gap, top = app.getBoundingClientRect().top;
   let end = app.clientHeight - 90; for (const id of small ? ['stick', 'acts'] : ['stick']) { const e = document.getElementById(id); if (e && e.offsetHeight) end = Math.min(end, e.getBoundingClientRect().top - top - 6); }   // clear of the thumb stick, and on a phone of the buttons too
   let x = x0, y = y0, w = 0;
-  for (const id of ['nHull', 'subHud', 'windD', 'nsc']) {
+  for (const id of ['phHud', 'nHull', 'subHud', 'windD', 'nsc']) {
     const e = document.getElementById(id); if (!e || e.hidden || !e.offsetHeight || e.dataset.free === '1') continue;
     if (y > y0 && y + e.offsetHeight > end) { x += w + gap; y = y0; w = 0; }
     const l = x + 'px', t = y + 'px'; if (e.style.left !== l) e.style.left = l; if (e.style.top !== t) e.style.top = t;

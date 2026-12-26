@@ -19,7 +19,7 @@ Naval.on('after', (s, dt) => {
   const h = hit; hit = null; let alive = 0; for (const b of s.structs[s.player].blocks) if (!s.blocks[b].dead) alive++;
   const lost = Math.max(0, h.n - alive), lvl = Math.min(h.lvl, Math.max(f[4], f[1]));   // a rocket stands on its tail: nose up is level for it
   let r = RATE.findIndex(x => h.vy < x[0]); if (lost > 0 && r < 3) r = 3; if (lost > h.n * .15 || lvl < .3) r = 4; else if (lvl < .75 && r < 3) r = 3;
-  const p = r === 4 ? 0 : Math.max(5, Math.round(100 - h.vy * 11 - (1 - lvl) * 60 - lost * 6)), key = app.scene, old = best[key] || 0; if (p > old) { best[key] = p; UP.sv('wreckworks3d.landBest', best); }
+  const p = r === 4 ? 0 : Math.max(5, Math.round(100 - h.vy * 11 - (1 - lvl) * 60 - lost * 6)), key = PHYS.key(app.scene), old = best[key] || 0; if (p > old) { best[key] = p; UP.sv('wreckworks3d.landBest', best); }
   el.children[0].textContent = RATE[r][1] + (h.wet ? ' splashdown' : ' landing'); el.children[0].style.color = RATE[r][2];
   el.children[1].textContent = `${h.vy.toFixed(1)} m/s down · ${Math.round(h.vh * 3.6)} km/h${lost ? ' · lost ' + lost + (lost > 1 ? ' parts' : ' part') : ''} · ${p}/100${p > old && p ? ' · best here' : old ? ' · best ' + old : ''}`;
   el.classList.add('on'); clearTimeout(hideT); hideT = setTimeout(() => el.classList.remove('on'), 4500); UP.lastLanding = {r: RATE[r][1], p, vy: h.vy, lost};

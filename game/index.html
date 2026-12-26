@@ -3501,7 +3501,7 @@ const WorldActivities = (() => {
     if (ev.e === 'start') { say(R.trap ? 'Trap open: hold it flat out!' : 'Go! ' + R.name); beep(880, .15); }
     else if (ev.e === 'gate') beep(660 + ev.i * 40, .08);
     else {
-      const ms = Math.round(ev.t * 1000), nb = !best[R.id] || ms < best[R.id]; if (nb) saveBest(R.id, ms);
+      const ms = Math.round(ev.t * 1000), nb = !best[PHYS.key(R.id)] || ms < best[PHYS.key(R.id)]; if (nb) saveBest(PHYS.key(R.id), ms);
       say((nb ? 'New best! ' : '') + (ev.e === 'lap' ? 'Lap ' : R.name + ' ') + fmt(ev.t) + (R.trap ? ' · avg ' + Math.round(ev.avg * 3.6) + ' km/h · top ' + Math.round(ev.top * 3.6) + ' km/h' : ''));
       beep(nb ? 1320 : 990, nb ? .25 : .18); if (R.trap) { st.avg = ev.avg; st.ftop = ev.top; }
     }
@@ -3736,7 +3736,7 @@ const WorldActivities = (() => {
       set(0, R.lap ? 'Lap' : 'Time', st.start >= 0 && s ? fmt(s.time - st.start) : 'gate 1');
       if (R.trap) { set(1, 'Avg', st.avg ? Math.round(st.avg * 3.6) + ' km/h' : '—'); set(2, 'Top', st.start >= 0 ? '' + Math.round(st.top * 3.6) : st.ftop ? '' + Math.round(st.ftop * 3.6) : '—'); }
       else { set(1, 'Last', st.last ? fmt(st.last) : '—'); set(2, 'Gate', (st.next + 1) + '/' + st.gates.length); }
-      set(3, 'Best', best[R.id] ? fmt(best[R.id] / 1000) : '—');
+      set(3, 'Best', best[PHYS.key(R.id)] ? fmt(best[PHYS.key(R.id)] / 1000) : '—');
     }
     const a = s && s.com ? s.com[1] : 0; let lab = '';
     try { lab = typeof WorldSky !== 'undefined' && WorldSky.altitudeLabel ? WorldSky.altitudeLabel(a) : a >= 25000 ? 'SPACE' : a >= 12000 ? 'Stratosphere' : ''; } catch (e) {}
@@ -3792,7 +3792,7 @@ const WorldActivities = (() => {
   function routesPane() {
     const B = D.rs; B.textContent = ''; el('h3', null, 'Routes · own best times', B);
     for (const R of ROUTES) {
-      const gs = routeGates(R), r = el('div', 'wm-row', null, B), d = el('div', null, null, r), on = armed === R.id, b = best[R.id];
+      const gs = routeGates(R), r = el('div', 'wm-row', null, B), d = el('div', null, null, r), on = armed === R.id, b = best[PHYS.key(R.id)];
       el('b', null, R.name, d);
       el('small', null, R.desc + ' · ' + (R.trap ? 'Speed trap' : R.lap ? 'Laps' : 'Point to point') + (R.air ? ' · air' : '') + (gs ? ' · ' + gs.length + ' gates · ' + (R.len / 1000).toFixed(1) + ' km' : ' · not available'), d);
       el('em', null, b ? fmt(b / 1000) + (R.trap ? ' (' + Math.round(1609.344 / b * 3600) + ' km/h)' : '') : '—', el('small', null, 'Best ', d));
@@ -4159,8 +4159,26 @@ function wingCoef(a, cl0, out) {
   } else { out[0] = post; out[1] = pcd; }
 }
 
+// ======================= Physics modes: shared core =======================
+// '' is Standard: the game as it always was, and it costs nothing (every call below is behind `if (this.ph)`).
+// 'arcade' and 'real' (Ultra realistic) add to it through hooks. The modules are game/up/12-physics.js (the switch) and
+// game/up/7x-*.js; the hooks are listed in game/up/PHYSICS.md. A world keeps the mode it was made with.
+const PHYS = {
+  mode: '', hooks: {arcade: {}, real: {}}, bad: new Map(),
+  on(mode, name, fn) { for (const m of mode === 'both' ? ['arcade', 'real'] : [mode]) (this.hooks[m][name] || (this.hooks[m][name] = [])).push(fn); },
+  // a hook that keeps failing is dropped, so one mistake can't stop the game or flood the console
+  oops(L, f, name, e) { const n = (this.bad.get(f) || 0) + 1; this.bad.set(f, n); console.error('physics ' + name, e); if (n >= 3) { const i = L.indexOf(f); if (i >= 0) L.splice(i, 1); } },
+  run(s, name, a, b, c) { const L = this.hooks[s.ph][name]; if (L) for (let i = 0; i < L.length; i++) { const f = L[i]; try { f(s, a, b, c); } catch (e) { this.oops(L, f, name, e); } } },
+  // engine thrust passes through each hook in turn: fn(s, e, B, T, d, h) returns the new thrust in newtons (d may be turned)
+  thrust(s, e, B, T, d, h) { const L = this.hooks[s.ph].thrust; if (L) for (let i = 0; i < L.length; i++) { const f = L[i]; try { const r = f(s, e, B, T, d, h); if (isFinite(r) && r !== null) T = +r; } catch (x) { this.oops(L, f, 'thrust', x); } } return T; },
+  // a blast passes through each hook in turn: fn(s, q) may change q.R (reach, m) and q.S (strength)
+  blast(s, q) { this.run(s, 'blast', q); return q; },
+  key: k => PHYS.mode ? k + '@' + PHYS.mode : k,   // best times are kept apart for each mode
+};
+
 class Sim {
   constructor() {
+    this.ph = PHYS.mode; this.strK = 1;   // physics mode; how much stronger (or weaker) than usual everything is in it
     this.nN = 0; this.nL = 0; this.capN = 0; this.capL = 0; this.capB = 0;
     this._growN(4096); this._growL(32768); this._growB(1024);
     this.blocks = []; this.wheels = []; this.engines = []; this.flaps = []; this.tnts = []; this.balls = [];
@@ -4636,7 +4654,7 @@ class Sim {
       const tyi = nty[i];
       if (tyi) {
         const Ty = TY[tyi - 1], wi = dvn * this.nm[i];
-        Ty.N += wi;
+        Ty.N += wi; if (Ty.gk !== undefined) g *= Ty.gk;   // physics modes: this tyre's grip, times this
         // a custom tyre's grip is worked out for the whole contact patch (Sim.tyrePatch): here only note where it touches
         if (!Ty.std) { g = 0; Ty.c += wi; Ty.cx += (x - Nx * r) * wi; Ty.cy += (py[i] - Ny * r) * wi; Ty.cz += (z - Nz * r) * wi; Ty.nx += Nx * wi; Ty.ny += Ny * wi; Ty.nz += Nz * wi; }
       }
@@ -4661,7 +4679,7 @@ class Sim {
     if (this.suspWheels.length) this.suspension(h);
     // beams and welds
     const la = this.la, lb = this.lb, lk = this.lk, lc = this.lc, l0 = this.l0, lf = this.lf, ls = this.ls;
-    const lbf = this.lbf, lyf = this.lyf, lcf = this.lcf, lpe = this.lpe, lps = this.lps, l00 = this.l00, str = this.str;
+    const lbf = this.lbf, lyf = this.lyf, lcf = this.lcf, lpe = this.lpe, lps = this.lps, l00 = this.l00, str = this.str * this.strK;
     const actL = this.actL, nActL = this.nActL;
     for (let al = 0; al < nActL; al++) {
       const l = actL[al], f = lf[l]; if (f & LF_BROKEN) continue;
@@ -4709,6 +4727,7 @@ class Sim {
     }
     this.applyGrab();
     Naval.run('forces', this, h);
+    if (this.ph) PHYS.run(this, 'forces', h);
     if (this.water > -1e8 && this.g > 0) this.hydro(h);
     // integrate (semi-implicit Euler)
     const rho = this.rho, wnd = this.wind, lim = this.lim;
@@ -4801,6 +4820,7 @@ class Sim {
       else { this.bluffForce(b, B, v[0] - W[0], v[1] - W[1], v[2] - W[2], .5 * rh, F); if (B.xdrag) this.extraDrag(b, B, v, rh, F); }
       baf[o] = F[0]; baf[o + 1] = F[1]; baf[o + 2] = F[2];
     }
+    if (this.ph) PHYS.run(this, 'aero');
   }
   // ---------- water: buoyancy on every node, drag/lift on submerged blocks ----------
   hydro(h) {
@@ -5431,6 +5451,7 @@ class Sim {
         const m = (e.dry + e.fuel) / 8;
         for (let q = 0; q < 8; q++) { const i = B.n[q]; this.nm[i] = m; this.nim[i] = 1 / m; }
       }
+      if (this.ph) T = PHYS.thrust(this, e, B, T, d, h);
       e.thrust = T;
       // a big jet would tear its own block off: past JET_LOCAL the rest of the push is shared over the whole vehicle,
       // as engine mounts and airframe spread it in a real aircraft
@@ -5762,6 +5783,7 @@ class Sim {
   explode(x, y, z, R, S, src) {
     // under water a blast is squeezed and carries further: the naval code can change its reach and strength
     { const q = Naval.ask('blast', this, x, y, z, R, S, src); if (q) { R = q.R; S = q.S; } }
+    if (this.ph) { const q = PHYS.blast(this, {x, y, z, R, S, src}); R = q.R; S = q.S; }
     Naval.run('explode', this, x, y, z, R, S, src);
     // a blast near the ground blows a crater
     if (this.ground && this.terrain.dents && R > 1) { const gh = this.terrain.h(x, z), up = y - gh; if (up < R * .7 && y > this.water - 1) { const r = R * 1.1 * (1 - Math.max(0, up) / (R * .7) * .5) * Math.min(1.6, Math.sqrt(S / 30)); this.terrain.dents.add(x, z, r, r * .42, .25); for (let k = 0; k < 6; k++) this.dust(x + (Math.random() - .5) * r, gh, z + (Math.random() - .5) * r, 3); } }
@@ -5865,6 +5887,7 @@ class Sim {
       for (const b of this.tnts) { const B = blocks[b], C = B.cfg; if (!C || !C.m || C.m === 4 || B.dead || B.fuse || B.sid !== this.player) continue; if (C.m === 3 || this.keyHit(C.k)) B.fuse = .04 + Math.random() * .12; }
     }
     Naval.frame(this, dt);
+    if (this.ph) PHYS.run(this, 'frame', dt);
     this.weapons(dt);
     this.cgunFrame(dt);
     this.extrasFrame(dt);
@@ -5883,6 +5906,7 @@ class Sim {
     if (this.welds.length) this.weldCheck();
     if (this.rounds.length) this.roundsStep(dt);
     Naval.run('after', this, dt);
+    if (this.ph) PHYS.run(this, 'after', dt);
     this.missileHits();
     if (this.splitDirty) this.splitPlayer();
     for (const b of this.tnts) {
@@ -6616,7 +6640,7 @@ Naval.dock = function () {
   const small = innerWidth <= 520, gap = small ? 6 : 8, x0 = small ? 10 : 12, y0 = (h && h.offsetHeight ? h.offsetTop + h.offsetHeight : 98) + gap, top = app.getBoundingClientRect().top;
   let end = app.clientHeight - 90; for (const id of small ? ['stick', 'acts'] : ['stick']) { const e = document.getElementById(id); if (e && e.offsetHeight) end = Math.min(end, e.getBoundingClientRect().top - top - 6); }   // clear of the thumb stick, and on a phone of the buttons too
   let x = x0, y = y0, w = 0;
-  for (const id of ['nHull', 'subHud', 'windD', 'nsc']) {
+  for (const id of ['phHud', 'nHull', 'subHud', 'windD', 'nsc']) {
     const e = document.getElementById(id); if (!e || e.hidden || !e.offsetHeight || e.dataset.free === '1') continue;
     if (y > y0 && y + e.offsetHeight > end) { x += w + gap; y = y0; w = 0; }
     const l = x + 'px', t = y + 'px'; if (e.style.left !== l) e.style.left = l; if (e.style.top !== t) e.style.top = t;
@@ -7330,6 +7354,7 @@ function makeWorld(cells, sk, opts) {
   sim.splitAll();
   sim.scene = sc; sim.sceneKey = sk;
   Naval.run('world', sim, cells, opts);
+  if (sim.ph) PHYS.run(sim, 'world', cells, opts);
   return sim;
 }
 
@@ -9745,7 +9770,7 @@ Object.assign(Sim.prototype, {
       if (det <= 0) continue;
       let J1 = -(K22 * v1 - K12 * v2) / det, J2 = -(K11 * v2 - K12 * v1) / det;
       // grip: full up to the peak slip, then falling toward the sliding grip
-      const mu = WHEELX.MU_BASE * T.pk * (s <= SP ? 1 : T.L + (1 - T.L) * Math.exp((SP - s) / .3)), cap = mu * Jn, Jm = Math.hypot(J1, J2);
+      const mu = WHEELX.MU_BASE * T.pk * (T.gk === undefined ? 1 : T.gk) * (s <= SP ? 1 : T.L + (1 - T.L) * Math.exp((SP - s) / .3)), cap = mu * Jn, Jm = Math.hypot(J1, J2);
       T.capd = Jm > cap ? 1 : 0;
       if (Jm > cap) { J1 = -cap * v1 / vs; J2 = -cap * v2 / vs; }
       const Jx = J1 * t1x + J2 * t2x, Jy = J1 * t1y + J2 * t2y, Jz = J1 * t1z + J2 * t2z;
@@ -10796,7 +10821,7 @@ Object.assign(Sim.prototype, {
   // each block
   weldStep(h) {
     const px = this.px, py = this.py, pz = this.pz, vx = this.vx, vy = this.vy, vz = this.vz, nm = this.nm;
-    const A = this._weA || (this._weA = new Float64Array(9)), ih = 1 / h, ih2 = ih * ih, str = this.str, bear = 1 - WELD.bear;
+    const A = this._weA || (this._weA = new Float64Array(9)), ih = 1 / h, ih2 = ih * ih, str = this.str * this.strK, bear = 1 - WELD.bear;
     for (const G of this.welds) {
       if (!G.ok || !this.awakeS[G.sid]) continue;
       const n = G.n, x0 = G.x0, N = n.length;
@@ -11128,7 +11153,7 @@ class BlockBatch {
       // colour: soot with damage, heat map in stress view
       let cr = 1, cg = 1, cb = 1;
       if (stress) {
-        let m = 0; for (const l of B.links) { if (sim.lf[l] & 1) continue; const r = Math.abs(sim.ls[l]) / (sim.lyf[l] * sim.str); if (r > m) m = r; }
+        let m = 0; for (const l of B.links) { if (sim.lf[l] & 1) continue; const r = Math.abs(sim.ls[l]) / (sim.lyf[l] * sim.str * sim.strK); if (r > m) m = r; }
         heatCol(m, c3); cr = c3[0]; cg = c3[1]; cb = c3[2];
       } else {
         const d = Math.min(1, B.broken / B.limit); cr = cg = cb = 1 - d * .6;
@@ -11219,7 +11244,7 @@ class MeshBatch {
       const ox = cx - (ax + bx + ex) / 2, oy = cy - (ay + by + ey) / 2, oz = cz - (az + bz + ez) / 2;
       let cr = 1, cg = 1, cb = 1;
       if (stress) {
-        let mx = 0; for (const l of B.links) { if (sim.lf[l] & 1) continue; const r = Math.abs(sim.ls[l]) / (sim.lyf[l] * sim.str); if (r > mx) mx = r; }
+        let mx = 0; for (const l of B.links) { if (sim.lf[l] & 1) continue; const r = Math.abs(sim.ls[l]) / (sim.lyf[l] * sim.str * sim.strK); if (r > mx) mx = r; }
         heatCol(mx, c3); cr = c3[0]; cg = c3[1]; cb = c3[2];
       } else {
         const d = Math.min(1, B.broken / B.limit); cr = cg = cb = 1 - d * .6;
@@ -14590,7 +14615,7 @@ const Race = (function () {
     const el = document.getElementById('race'); if (!el) return;
     el.hidden = !on || !gates.length;
     if (el.hidden) return;
-    const t = lapStart >= 0 ? sim.time - lapStart : 0, b = best[sk];
+    const t = lapStart >= 0 ? sim.time - lapStart : 0, b = best[PHYS.key(sk)];
     el.innerHTML = '';
     const add = (lab, val) => { const d = document.createElement('div'); const s = document.createElement('small'); s.textContent = lab; const v = document.createElement('b'); v.textContent = val; d.appendChild(s); d.appendChild(v); el.appendChild(d); };
     add('Lap', lapStart >= 0 ? fmt(t) : 'go to gate 1');
@@ -14609,7 +14634,7 @@ const Race = (function () {
       return on;
     },
     hide() { if (group) group.visible = false; const el = document.getElementById('race'); if (el) el.hidden = true; },
-    best(scene) { return best[scene] || 0; },
+    best(scene) { return best[PHYS.key(scene)] || 0; },
     gates() { return on ? gates.map((g, i) => ({x: g.x, z: g.z, next: i === next, n: i + 1})) : []; },
     update(s) {
       if (!on || !gates.length || s !== sim) { hud(); return; }
@@ -14619,8 +14644,8 @@ const Race = (function () {
         if (next === 0) {
           if (lapStart >= 0) {
             const t = s.time - lapStart; lastLap = t;
-            const ms = Math.round(t * 1000), prev = best[sk];
-            if (!prev || ms < prev) { best[sk] = ms; try { localStorage.setItem('wreckworks3d.best', JSON.stringify(best)); } catch (e) {} Cloud.touch('best'); H.toast('New best lap ' + fmt(t) + '!'); Sound.beep(1320, .25); }
+            const ms = Math.round(t * 1000), prev = best[PHYS.key(sk)];
+            if (!prev || ms < prev) { best[PHYS.key(sk)] = ms; try { localStorage.setItem('wreckworks3d.best', JSON.stringify(best)); } catch (e) {} Cloud.touch('best'); H.toast('New best lap ' + fmt(t) + '!'); Sound.beep(1320, .25); }
             else { H.toast('Lap ' + fmt(t)); Sound.beep(990, .18); }
           } else { H.toast('Go!'); Sound.beep(880, .15); }
           lapStart = s.time;
@@ -26204,6 +26229,7 @@ Naval.fleet = {FLEET, DIFF, start, stop, state: () => G, of: fleetOf, make: (sim
       if (!Chars.active() && (keys.ControlLeft || keys.ControlRight)) setThrottle(app.throttle - dt * .7);
       I.throttle = Derby.frozen() ? 0 : app.throttle;
       Naval.run('input', s, app, dt, {keys, touch, cam, view, chars: Chars.active()});
+      if (s.ph) PHYS.run(s, 'input', dt, I);
       Net.pre(dt, now);
       const t0 = performance.now();
       // Trog mode (super low) keeps each frame's physics within a budget: a build too big for this computer runs in slow motion
@@ -26358,7 +26384,7 @@ Naval.fleet = {FLEET, DIFF, start, stop, state: () => G, of: fleetOf, make: (sim
   new ResizeObserver(resize).observe(cv);
   Naval.run('ready', app, view);
   setMode('run');
-  window.__ww = {Chars, pBall, takePreset, takeSave, garage, buildThumb, cellsArr, redo, undo, Derby, Race, Naval, Sea, BT, SCENES, PRESETS, TERRAINS, Net, Sim, Sound, Fight, makeWorld, spawnPoint, setMode, startRun, setCells, goScene, updateActs, loadPreset: k => { setCells(PRESETS[k].make()); changed(); if (app.mode === 'run') startRun(); }, app, view, keys, stick, touch, cam, get slow() { return slow; }, changed: () => changed(), encode: () => encodeBuild(), decode: c => decodeBuild(c)};
+  window.__ww = {Chars, pBall, takePreset, takeSave, garage, buildThumb, cellsArr, redo, undo, Derby, Race, Naval, Sea, BT, SCENES, PRESETS, TERRAINS, Net, Sim, PHYS, Sound, Fight, makeWorld, spawnPoint, setMode, startRun, setCells, goScene, updateActs, loadPreset: k => { setCells(PRESETS[k].make()); changed(); if (app.mode === 'run') startRun(); }, app, view, keys, stick, touch, cam, get slow() { return slow; }, changed: () => changed(), encode: () => encodeBuild(), decode: c => decodeBuild(c)};
   requestAnimationFrame(frame);
 })();
 </script>
@@ -26676,6 +26702,94 @@ UP.toggle = (name, id, get, set, note) => {
 // ---------- first time: the Play menu opens by itself once (and once more for players from before it existed) ----------
 if (+ld('wreckworks3d.hubSeen', 0) < 2 && !navigator.webdriver && !/[?&]nohub\b/.test(location.search)) setTimeout(openHub, 900);
 })(); } catch (e) { console.error('upgrade 10-interface.js:', e); }
+// ---- game/up/12-physics.js ----
+try { (function () {
+// Upgrades: physics modes. Standard is the game as it always was; Arcade is forgiving and quick; Ultra realistic adds what the
+// real thing would do. This file is the switch, the list of effects you can turn off, the readout and Arcade's boost. The
+// effects themselves are in 7x-*.js. How to add one: game/up/PHYSICS.md.
+const W = window.__ww, app = W.app, $ = id => document.getElementById(id), X = UP.now;
+const NAMES = {'': 'Standard', arcade: 'Arcade', real: 'Ultra realistic'};
+const NOTES = {
+  '': 'The usual Wreckworks physics.',
+  arcade: 'Quick and forgiving: strong grip and easy drifts, boost (hold Shift in a car, or Caps Lock), steadier flying, tougher vehicles.',
+  real: 'As close to the real thing as we can get: tyres heat and wear, wings stall and buffet, hulls drag and slam, metal cracks with wear. Harder to drive.'};
+PHYS.st = s => s.phs || (s.phs = {});   // a place for the modules to keep things that belong to one world
+PHYS.name = m => NAMES[m || ''];
+PHYS.mine = s => { const S = s.structs[s.player]; return S ? S.blocks : []; };
+
+// ---------- effects the player can turn off: const f = PHYS.feature('real', 'tyreheat', 'Tyre heat', 'note'); if (f.on) ... ----------
+const feats = [], off = UP.ld('wreckworks3d.physOff', {}) || {};
+PHYS.feature = (mode, id, name, note) => { const f = {mode, id, name, note: note || '', on: !off[mode + '.' + id]}; feats.push(f); return f; };
+
+// ---------- the readout: PHYS.hud('real', 'tyres', s => null | {label, value, bar: 0..1, warn}) ----------
+const huds = [];
+PHYS.hud = (mode, id, fn) => huds.push({mode, id, fn, el: null, bad: 0});
+
+// ---------- the switch ----------
+const css = document.createElement('style');
+css.textContent = `#phHud { position: absolute; left: 12px; z-index: 2; pointer-events: none; min-width: 132px; padding: 6px 9px 7px; border-left: 3px solid #4fd1c5; background: rgba(10,14,18,.66); font: 500 11px var(--f-mono); color: #dce6ec; display: grid; gap: 3px; }
+#phHud.arc { border-color: var(--amber); } #phHud b { font: 700 11px var(--f-disp); letter-spacing: .1em; text-transform: uppercase; color: var(--dim); }
+#phHud div { display: grid; grid-template-columns: 1fr auto; gap: 0 12px; } #phHud i { grid-column: 1 / 3; height: 3px; background: #26303a; } #phHud i::after { content: ''; display: block; height: 100%; width: calc(var(--v) * 100%); background: #4fd1c5; }
+#phHud .w, #phHud .w span { color: #ff7a66; } #phHud .w i::after { background: #ff5a43; } #phHud span { color: var(--dim); }
+@media (max-width: 520px) { #phHud { font-size: 10px; min-width: 104px; padding: 4px 7px; } }
+#phFx { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; } #phFx .btn { font-size: 11px; padding: 5px 8px; }`;
+document.head.appendChild(css);
+const hud = document.createElement('div'); hud.id = 'phHud'; hud.hidden = true; $('app').appendChild(hud);
+const box = document.createElement('div');
+box.innerHTML = '<h3>Physics</h3><div class="row" id="phMode"></div><p class="note" id="phNote" style="margin-top:6px"></p><div id="phFx"></div>';
+{ const g = [...document.querySelectorAll('#sheet h3')].find(h => h.textContent.trim() === 'Gravity'), at = g && g.parentElement; if (at) at.before(box); else $('sheet').prepend(box); }
+for (const m of ['arcade', '', 'real']) { const b = document.createElement('button'); b.className = 'btn'; b.dataset.m = m; b.textContent = NAMES[m]; b.onclick = () => PHYS.set(m); $('phMode').appendChild(b); }
+function draw() {
+  for (const b of $('phMode').children) { b.classList.toggle('on', b.dataset.m === PHYS.mode); b.setAttribute('aria-pressed', b.dataset.m === PHYS.mode); }
+  $('phNote').textContent = NOTES[PHYS.mode] + (PHYS.mode ? ' Best times are kept apart for each mode. Tap an effect to turn it off:' : '');
+  const L = $('phFx'); L.innerHTML = '';
+  for (const f of feats) if (f.mode === PHYS.mode) {
+    const b = document.createElement('button'); b.className = 'btn' + (f.on ? ' on' : ''); b.textContent = f.name; b.title = f.note; b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', f.on);
+    b.onclick = () => { f.on = !f.on; const k = f.mode + '.' + f.id; if (f.on) delete off[k]; else off[k] = 1; UP.sv('wreckworks3d.physOff', off); draw(); UP.toast(f.name + (f.on ? ' on' : ' off') + (f.note ? ': ' + f.note : '')); }; L.appendChild(b);
+  }
+}
+PHYS.set = m => {
+  if (!(m in NAMES)) m = ''; if (m === PHYS.mode) return;
+  if (typeof Derby !== 'undefined' && Derby.inRound && Derby.inRound()) { UP.toast('Finish the round first'); return; }
+  PHYS.mode = m; UP.sv('wreckworks3d.phys', m); draw(); if (app.mode === 'run') Naval.restart();
+  UP.toast('Physics: ' + NAMES[m]);
+};
+{ const m = UP.ld('wreckworks3d.phys', ''); if (m === 'arcade' || m === 'real') PHYS.mode = m; }
+// the first world was made before the modules were here: once they all are, make it again in the mode you left it in
+setTimeout(() => { draw(); if (PHYS.mode && app.mode === 'run') Naval.restart(); }, 0);
+UP.help('Physics modes', 'Settings, <b>Physics</b>: <b>Arcade</b> is quick and forgiving, <b>Standard</b> is the usual game, <b>Ultra realistic</b> adds what the real thing would do. Each has a list of effects you can turn off one by one. Everyone online plays with their own setting, and best times are kept apart.');
+
+// ---------- Arcade's boost: a meter that fills by itself and faster when you drive with style ----------
+// PHYS.boost(s) is how hard it is pushing right now (0..1); PHYS.addBoost(s, x) fills the meter (a good drift, a landed jump)
+PHYS.boost = s => s.ph === 'arcade' && s.phs && s.phs.boost ? s.phs.boost.now : 0;
+PHYS.addBoost = (s, x) => { if (s.ph !== 'arcade') return; const B = PHYS.st(s).boost; if (B) B.fuel = Math.min(1, B.fuel + x); };
+const fBoost = PHYS.feature('arcade', 'boost', 'Boost', 'Hold Shift in a car, or Caps Lock in anything, for extra push');
+PHYS.on('arcade', 'input', (s, dt, I) => {
+  const B = PHYS.st(s).boost || (PHYS.st(s).boost = {fuel: 1, now: 0, dry: 0});
+  const car = X.wheels > 0 && !X.flyer && !X.wet, want = fBoost.on && !UP.foot() && s.empT <= 0 && (Naval.held('phBoost') || (car && (W.keys.ShiftLeft || W.keys.ShiftRight)));
+  if (B.dry > 0) B.dry -= dt;
+  const go = want && B.fuel > 0 && B.dry <= 0; B.now += ((go ? 1 : 0) - B.now) * Math.min(1, dt * (go ? 9 : 5)); if (B.now < .01) B.now = 0;
+  if (go) { B.fuel = Math.max(0, B.fuel - dt / 3.2); if (!B.fuel) B.dry = .8; } else B.fuel = Math.min(1, B.fuel + dt / 11);
+});
+Naval.action({id: 'phBoost', label: 'Boost', key: 'CapsLock', cap: '⇪', hold: true, when: s => s.ph === 'arcade' && fBoost.on && PHYS.mine(s).length > 0, on: s => PHYS.boost(s) > .3, badge: s => { const B = s.phs && s.phs.boost; return B ? Math.round(B.fuel * 100) + '%' : ''; }});
+PHYS.hud('arcade', 'boost', s => { const B = s.phs && s.phs.boost; return B && fBoost.on ? {label: 'Boost', value: Math.round(B.fuel * 100) + '%', bar: B.fuel, warn: B.fuel < .15} : null; });
+
+// ---------- drawing the readout, ten times a second; the dock puts it with the other panels on the left ----------
+Naval.on('hud', s => {
+  const show = !!s.ph && app.mode === 'run' && !UP.foot() && !UP.replay(); let n = 0;
+  if (show) for (const h of huds) {
+    let r = null; if (h.mode === s.ph && h.bad < 3) try { r = h.fn(s); } catch (e) { h.bad++; console.error('physics readout ' + h.id, e); }
+    if (!r) { if (h.el) h.el.hidden = true; continue; }
+    if (!h.el) { h.el = document.createElement('div'); h.el.innerHTML = '<span></span><em style="font-style:normal"></em><i></i>'; hud.appendChild(h.el); }
+    const [a, b, c] = h.el.children, v = String(r.value); h.el.hidden = false; n++; h.el.className = r.warn ? 'w' : '';
+    if (a.textContent !== r.label) a.textContent = r.label; if (b.textContent !== v) b.textContent = v;
+    c.hidden = r.bar === undefined; if (r.bar !== undefined) c.style.setProperty('--v', Math.max(0, Math.min(1, r.bar)).toFixed(2));
+  }
+  if (hud.hidden === n > 0) hud.hidden = !n; if (n) hud.className = s.ph === 'arcade' ? 'arc' : '';
+});
+// others online see which physics you're using
+Naval.on('presence', (s, nv) => { if (s.ph) nv.ph = s.ph === 'real' ? 2 : 1; });
+})(); } catch (e) { console.error('upgrade 12-physics.js:', e); }
 // ---- game/up/20-gamepad.js ----
 try { (function () {
 // Upgrades: controllers. PlayStation, Xbox or anything the browser calls a standard gamepad. In a run the sticks and
@@ -26974,11 +27088,11 @@ function add(n, p) { if (!c) c = {list: [], t: 0}; const same = c.list.find(x =>
 function draw() {
   const L = c ? c.list : []; if (!L.length && !live) return; el.classList.remove('off', 'lost');
   E1.textContent = pts(total() + 0) + (L.length > 1 ? '  ×' + Math.min(8, L.length) : ''); E1.hidden = !L.length;
-  E2.textContent = live || L.slice(-3).map(x => x.n).join(' + '); E3.textContent = best[app.scene] ? 'Best here ' + pts(best[app.scene]) : ''; hide = 1.4;
+  E2.textContent = live || L.slice(-3).map(x => x.n).join(' + '); E3.textContent = best[PHYS.key(app.scene)] ? 'Best here ' + pts(best[PHYS.key(app.scene)]) : ''; hide = 1.4;
 }
 function bank() {
   const t = total(); if (!c) return; const L = c.list; c = null; if (!L.length) return;
-  const nb = t > (best[app.scene] || 0); if (nb) { best[app.scene] = Math.round(t); UP.sv('wreckworks3d.stuntBest', best); }
+  const nb = t > (best[PHYS.key(app.scene)] || 0); if (nb) { best[PHYS.key(app.scene)] = Math.round(t); UP.sv('wreckworks3d.stuntBest', best); }
   E1.hidden = false; E1.textContent = '+' + pts(t); E2.textContent = L.slice(-4).map(x => x.n).join(' + '); E3.textContent = nb ? 'New best here' : ''; hide = 2; if (W.Sound.beep) { W.Sound.beep(660, .08); setTimeout(() => W.Sound.beep(nb ? 990 : 880, .14), 90); }
 }
 function lose() { if (!c || !c.list.length) { c = null; return; } c = null; el.classList.add('lost'); E2.textContent = 'Wrecked it'; hide = 1.6; }
@@ -27453,7 +27567,7 @@ Naval.on('after', (s, dt) => {
   const h = hit; hit = null; let alive = 0; for (const b of s.structs[s.player].blocks) if (!s.blocks[b].dead) alive++;
   const lost = Math.max(0, h.n - alive), lvl = Math.min(h.lvl, Math.max(f[4], f[1]));   // a rocket stands on its tail: nose up is level for it
   let r = RATE.findIndex(x => h.vy < x[0]); if (lost > 0 && r < 3) r = 3; if (lost > h.n * .15 || lvl < .3) r = 4; else if (lvl < .75 && r < 3) r = 3;
-  const p = r === 4 ? 0 : Math.max(5, Math.round(100 - h.vy * 11 - (1 - lvl) * 60 - lost * 6)), key = app.scene, old = best[key] || 0; if (p > old) { best[key] = p; UP.sv('wreckworks3d.landBest', best); }
+  const p = r === 4 ? 0 : Math.max(5, Math.round(100 - h.vy * 11 - (1 - lvl) * 60 - lost * 6)), key = PHYS.key(app.scene), old = best[key] || 0; if (p > old) { best[key] = p; UP.sv('wreckworks3d.landBest', best); }
   el.children[0].textContent = RATE[r][1] + (h.wet ? ' splashdown' : ' landing'); el.children[0].style.color = RATE[r][2];
   el.children[1].textContent = `${h.vy.toFixed(1)} m/s down · ${Math.round(h.vh * 3.6)} km/h${lost ? ' · lost ' + lost + (lost > 1 ? ' parts' : ' part') : ''} · ${p}/100${p > old && p ? ' · best here' : old ? ' · best ' + old : ''}`;
   el.classList.add('on'); clearTimeout(hideT); hideT = setTimeout(() => el.classList.remove('on'), 4500); UP.lastLanding = {r: RATE[r][1], p, vy: h.vy, lost};

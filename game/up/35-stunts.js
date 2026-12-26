@@ -15,11 +15,11 @@ function add(n, p) { if (!c) c = {list: [], t: 0}; const same = c.list.find(x =>
 function draw() {
   const L = c ? c.list : []; if (!L.length && !live) return; el.classList.remove('off', 'lost');
   E1.textContent = pts(total() + 0) + (L.length > 1 ? '  ×' + Math.min(8, L.length) : ''); E1.hidden = !L.length;
-  E2.textContent = live || L.slice(-3).map(x => x.n).join(' + '); E3.textContent = best[app.scene] ? 'Best here ' + pts(best[app.scene]) : ''; hide = 1.4;
+  E2.textContent = live || L.slice(-3).map(x => x.n).join(' + '); E3.textContent = best[PHYS.key(app.scene)] ? 'Best here ' + pts(best[PHYS.key(app.scene)]) : ''; hide = 1.4;
 }
 function bank() {
   const t = total(); if (!c) return; const L = c.list; c = null; if (!L.length) return;
-  const nb = t > (best[app.scene] || 0); if (nb) { best[app.scene] = Math.round(t); UP.sv('wreckworks3d.stuntBest', best); }
+  const nb = t > (best[PHYS.key(app.scene)] || 0); if (nb) { best[PHYS.key(app.scene)] = Math.round(t); UP.sv('wreckworks3d.stuntBest', best); }
   E1.hidden = false; E1.textContent = '+' + pts(t); E2.textContent = L.slice(-4).map(x => x.n).join(' + '); E3.textContent = nb ? 'New best here' : ''; hide = 2; if (W.Sound.beep) { W.Sound.beep(660, .08); setTimeout(() => W.Sound.beep(nb ? 990 : 880, .14), 90); }
 }
 function lose() { if (!c || !c.list.length) { c = null; return; } c = null; el.classList.add('lost'); E2.textContent = 'Wrecked it'; hide = 1.6; }
