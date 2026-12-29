@@ -51,6 +51,18 @@ function makeChannel(roomId) {
   const pres = room.makeAction('pres');
   const peers = new Map();          // peerId -> {presence, at, ping, direct}
   const peerSubs = new Set(), connSubs = new Set();
+  // Updates go to each player on their own, and nobody gets a new one while several are still on their way to them: on a slow
+  // connection they would only queue up, and everyone would be seen further and further in the past. The newest waits instead.
+  // Copies of the game from before this don't answer (got), and are sent everything as before.
+  const got = room.makeAction('got'), out = new Map();   // peerId -> {seq, ack, answers, wait, at}
+  const lane = id => { let o = out.get(id); if (!o) out.set(id, o = {seq: 0, ack: 0, answers: false, wait: false, at: 0}); return o; };
+  function post(id) {
+    const o = lane(id), now = Date.now(); if (left) return;
+    const p = peers.get(id), most = Math.min(12, 3 + Math.ceil((p && p.ping || 0) / 50));
+    if (o.answers && o.seq - o.ack >= most && now - o.at < 2000) { o.wait = true; return; }
+    o.wait = false; o.seq++; o.at = now; pres.send(JSON.stringify(Object.assign({}, mine, {_q: o.seq})), {target: id}).catch(() => {});
+  }
+  got.onMessage((n, ctx) => { const o = ctx && out.get(ctx.peerId); if (!o || typeof n !== 'number' || !(n <= o.seq)) return; o.answers = true; if (n > o.ack) o.ack = n; if (o.wait) post(ctx.peerId); });
   let mine = {}, selfId = '', connected = false, left = false, notifyT = 0, lastSent = 0, full = false;
 
   room.getSelf().then(s => { selfId = s.peerId; notify(); }).catch(() => {});
@@ -79,23 +91,25 @@ function makeChannel(roomId) {
       try { obj = JSON.parse(data); } catch (e) { return; }
     }
     if (!isObj(obj)) return;
+    if (typeof obj._q === 'number') got.send(obj._q, {target: ctx.peerId}).catch(() => {});
+    delete obj._q;
     const id = ctx.peerId.slice(0, 80), old = peers.get(id);
     peers.set(id, {presence: obj, at: Date.now(), ping: old ? old.ping : undefined, direct: old ? old.direct : undefined});
     notify();
   });
   room.onPeerJoin(ctx => {
     // a newcomer gets my current state straight away instead of waiting for my next update
-    if (Object.keys(mine).length) pres.send(JSON.stringify(mine), {target: ctx.peerId}).catch(() => {});
+    out.delete(ctx.peerId); lane(ctx.peerId); if (Object.keys(mine).length) post(ctx.peerId);
     setConnected(true);
   });
-  room.onPeerLeave(ctx => { if (peers.delete(ctx.peerId)) notify(); });
+  room.onPeerLeave(ctx => { out.delete(ctx.peerId); if (peers.delete(ctx.peerId)) notify(); });
 
   // health: relay reachability, each player's ping and whether we reach them directly or through someone
   const health = setInterval(async () => {
     if (left) return;
     const now = Date.now(); let changed = false;
     for (const [id, p] of peers) if (now - p.at > STALE_MS) { peers.delete(id); changed = true; }
-    if (now - lastSent > HEARTBEAT_MS && Object.keys(mine).length) { lastSent = now; pres.send(JSON.stringify(mine)).catch(() => {}); }
+    if (now - lastSent > HEARTBEAT_MS && Object.keys(mine).length) { lastSent = now; for (const id of out.keys()) post(id); }
     let info = {};
     try { info = room.getPeers() || {}; } catch (e) {}
     for (const [id, p] of peers) {
@@ -119,7 +133,8 @@ function makeChannel(roomId) {
       const msg = JSON.stringify(mine);
       if (msg.length > MAX_MSG) return Promise.resolve();
       notify(); lastSent = Date.now();
-      return pres.send(msg).catch(() => {});
+      for (const id of out.keys()) post(id);
+      return Promise.resolve();
     },
     onPeers(fn) { peerSubs.add(fn); notify(); return () => peerSubs.delete(fn); },
     onConnection(fn) { connSubs.add(fn); if (connected) setTimeout(() => fn(true), 0); return () => connSubs.delete(fn); },

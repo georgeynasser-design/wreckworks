@@ -13573,6 +13573,7 @@ const Net = (function () {
   const TIDX = {}; BT_KEYS.forEach((k, i) => { TIDX[k] = i; });
   let H = null, room = null, cur = null, roomName = '', status = 'connecting', unsubs = [];
   let sim = null, bv = 0, spawnAt = 0, mySlot = 0, spawnPos = null, respawning = false, lastSend = 0, tick = 0, evSeq = 0, evq = [], chatSeq = 0, myChat = null, listT = 0;
+  let sendT = 0, sendSim = 0, runK = 1;   // when I last sent, my world's clock then, and how fast my world runs (1: real time, less when this computer can't keep up, 0: paused)
   let held = false, heldEv = [], myLabel = '', lastSimT = -1, sent = new Map();   // sent: part id -> when and what I last sent
   const EVQ = 12;
   const me = {name: '', col: 0};
@@ -13713,7 +13714,8 @@ const Net = (function () {
       if (!last) neu.push(k); else (changedSince(R.dv, k * ENT, last) ? chg : old).push([k, now - last.t]);
     }
     chg.sort((a, b) => b[1] - a[1]); old.sort((a, b) => b[1] - a[1]);
-    const out = neu; let i = 0, j = 0;
+    // parts that haven't changed only need repeating now and then (for newcomers, and in case an update was lost)
+    const out = neu, most = Math.max(24, Math.ceil(R.n / 20)); if (old.length > most) old.length = most; let i = 0, j = 0;
     while (i < chg.length || j < old.length) {
       for (let r = 0; r < 3 && i < chg.length; r++) out.push(chg[i++][0]);
       for (let r = 0; r < 2 && j < old.length; r++) out.push(old[j++][0]);
@@ -13852,7 +13854,7 @@ const Net = (function () {
     if (!inScene) { dropGhost(R); return; }
     const now = performance.now();
     // a big vehicle arrives over a few updates: build it once all of it has (or after a second and a half, with what has)
-    if (R.b3 && (!R.ghost || R.ghost.bv !== R.bv) && R.ents.length < R.alive && now - (R.firstT || 0) < 1500) return;
+    if (R.b3 && (!R.ghost || R.ghost.bv !== R.bv) && R.ents.length < R.alive && now - (R.firstT || 0) < 4000) return;
     if (!R.ghost || R.ghost.bv !== R.bv) { buildGhost(R); R.builtT = now; return; }
     const ids = new Set(); let fresh = false;
     for (const e of R.ents) {
@@ -13881,14 +13883,15 @@ const Net = (function () {
       // solid only once it has been clear of my vehicle (no explosive overlap on spawn or join), and never in its first 3 s
       if (!G.sep) { const c = sim.com; if (Math.hypot(R.o[0] - c[0], R.o[1] - c[1], R.o[2] - c[2]) > G.rad + myRad()) G.sep = true; }
       sim.nocolS[G.sid] = (!G.sep || now - R.spawnLocal < 3000) ? 1 : 0;
-      const age = Math.min(.25, (now - R.recv) / 1000), V = R.v || [0, 0, 0];
+      const age = ahead(R, now) * R.rs, V = R.v || [0, 0, 0], step = dt * R.rs * (now - R.at < 600 ? 1 : 0), far = 6 + Math.hypot(V[0], V[1], V[2]) * .3;
       for (const part of G.parts.values()) {
         if (part.gone) continue;
         const e = part.e, tp = [R.o[0] + e.x + V[0] * age, R.o[1] + e.y + V[1] * age, R.o[2] + e.z + V[2] * age];
         if (!part.cur) part.cur = {p: tp, q: e.q.slice()};
         else {
-          const c = part.cur, d = Math.hypot(tp[0] - c.p[0], tp[1] - c.p[1], tp[2] - c.p[2]);
-          if (d > 6) { c.p = tp; c.q = e.q.slice(); }
+          const c = part.cur; for (let i = 0; i < 3; i++) c.p[i] += V[i] * step;   // carry on as it was going, and ease out what is left
+          const d = Math.hypot(tp[0] - c.p[0], tp[1] - c.p[1], tp[2] - c.p[2]);
+          if (d > far) { c.p = tp; c.q = e.q.slice(); }
           else { for (let i = 0; i < 3; i++) c.p[i] += (tp[i] - c.p[i]) * k; c.q = slerp(c.q, e.q, k); }
         }
         const c = part.cur, B = part.B, hs = part.hs;
@@ -13928,7 +13931,7 @@ const Net = (function () {
     for (const R of peers.values()) {
       const G = R.ghost, S = G ? sim.structs[G.sid] : null;
       if (!G) continue;
-      const age = Math.min(.25, (now - R.recv) / 1000), V = R.v || [0, 0, 0], O = [R.o[0] + V[0] * age, R.o[1] + V[1] * age, R.o[2] + V[2] * age];
+      const age = ahead(R, now) * R.rs, V = R.v || [0, 0, 0], O = [R.o[0] + V[0] * age, R.o[1] + V[1] * age, R.o[2] + V[2] * age];
       const ray = a => a ? {o: [O[0] + a[0], O[1] + a[1], O[2] + a[2]], d: v3n([a[3], a[4], a[5]]), sid: G.sid, by: R.peer, v: V} : null;
       const fresh = now - R.recv < 350, lz = fresh ? ray(R.lz) : null, fl = fresh ? ray(R.fl) : null;
       S.unarmed = !R.ar;
@@ -14093,6 +14096,14 @@ const Net = (function () {
     }
   }
   let listDirty = true;
+  // when an update was sent, on my clock: their clock plus the quickest delivery seen lately. So one that was held up on the way
+  // counts as old when it gets here, and the vehicle isn't put back to where it was
+  function clock(R, pr) {
+    R.rs = fin(pr.rs, 3) && pr.rs >= 0 ? pr.rs : 1; if (!fin(pr.tt, 1e12)) { R.off = undefined; R.at = R.recv; return; }
+    const off = R.recv - pr.tt; R.off = R.off === undefined || off < R.off || off - R.off > 3000 ? off : R.off + (off - R.off) * .01; R.at = pr.tt + R.off;
+  }
+  // how far ahead of its last update to draw a vehicle (s): all of it for a quarter of a second, then ever less, so a gap ends in a glide and not a stop
+  function ahead(R, now) { const a = Math.max(0, now - R.at) / 1000; return a < .25 ? a : .25 + .5 * (1 - Math.exp((.25 - a) / .5)); }
   function readPresence(R, pr, guest) {
     const was = R.name;
     R.name = clean(pr.nm, 18) || 'Player'; R.col = (pr.cl | 0) % COLORS.length; R.guest = !!guest;
@@ -14143,7 +14154,7 @@ const Net = (function () {
         const vq = b3 ? quat4(pr.vq) : null, al = b3 ? bitmap(pr.al) : null;
         if (recs && (!b3 || (vq && al))) {
           R.o = pr.o; R.v = Array.isArray(pr.v) && pr.v.length === 3 && pr.v.every(x => fin(x, 1e5)) ? pr.v : [0, 0, 0];
-          R.m = fin(pr.m, 1e6) ? pr.m : 800; R.recv = performance.now();
+          R.m = fin(pr.m, 1e6) ? pr.m : 800; R.recv = performance.now(); clock(R, pr);
           R.sa = fin(pr.sa, 1e5) ? pr.sa : 0;
           const nbv = fin(pr.bv, 1e9) ? pr.bv : 0;
           if (nbv !== R.bv) { R.bv = nbv; R.spawnLocal = performance.now() - (fin(pr.sa, 1e5) ? pr.sa * 1000 : 0); R.known = null; R.firstT = performance.now(); }
@@ -14182,11 +14193,13 @@ const Net = (function () {
       // as many parts as fit in presence, chosen as above (see the note at the top)
       const vq = vehicleQuat(sim), REC = records(sim, vq), pick = chooseParts(REC, now);
       P.o = sim.com.map(r2); P.v = sim.vel.map(r2); P.m = Math.round(sim.mass); P.bv = bv; P.sa = Math.min(999, Math.round((now - spawnAt) / 100) / 10);
+      const el = (now - sendT) / 1000, ran = sim.time - sendSim; if (el > 0 && el < 1 && ran >= 0) runK = ran ? runK + (Math.min(1.2, ran / el) - runK) * (runK ? .2 : 1) : 0; sendT = now; sendSim = sim.time;
+      P.tt = Math.round(now); P.rs = Math.abs(runK - 1) < .08 ? 1 : Math.round(runK * 100) / 100;
       P.vq = vq.map(x => Math.round(x * 1e4) / 1e4); P.al = aliveMap(REC.ids); P.b2 = undefined; P.b = undefined;
       weaponState(P); { const nv = {}; Naval.run('presence', sim, nv); P.nv = Object.keys(nv).length ? nv : undefined; } if (H.extra) Object.assign(P, H.extra());
       // presence merges each update into the last: a field left out would linger, so absent ones are removed with null
       for (const k of ['lz', 'fl', 'ar', 'sh', 'ta', 'lk', 'hk', 'nv']) if (P[k] === undefined) P[k] = null;
-      let n = Math.min(REC.n, MAXB);
+      let n = Math.min(pick.length, MAXB);
       for (let tries = 0; tries < 8; tries++) {
         P.b3 = packParts(REC, pick, n);
         if (bytes(JSON.stringify(P)) < 3800 || n <= 4) break;
@@ -24895,7 +24908,8 @@ Naval.models.hatch = (o, B, kit) => {
       if (c === 'KeyM') { app.mirror = !app.mirror; syncUI(); }
       return;
     }
-    if (c === 'KeyM' && !(e && (e.ctrlKey || e.metaKey))) { $('sSound').click(); toast(app.sound ? 'Sound on' : 'Muted. M turns it back on'); return; }
+    // (on a vehicle with a winch, M lets its rope out)
+    if (c === 'KeyM' && !(e && (e.ctrlKey || e.metaKey)) && !(app.sim && !Chars.on && app.sim.blocks.some(B => B.bt.winch && !B.dead && !B.ghost && B.sid === app.sim.player))) { $('sSound').click(); toast(app.sound ? 'Sound on' : 'Muted. M turns it back on'); return; }
     if (c === 'KeyZ' && !(e && (e.ctrlKey || e.metaKey))) { toggleReplay(); return; }
     if (c === 'Backquote') { TMap.toggle(); return; }
     if (c === 'Escape' && Replay.on) { Replay.stop(); return; }
@@ -26361,7 +26375,7 @@ Naval.models.hatch = (o, B, kit) => {
   const vkeys = {};   // keys held on the on-screen buttons
   const CfgUI = (() => {
     let key = null, capture = null, touched = false, pendM = 0;   // pendM: the key mode picked before its key
-    const BUILT_IN = {KeyW: 'drive / pitch', KeyS: 'drive / pitch', KeyA: 'steer / roll', KeyD: 'steer / roll', KeyQ: 'yaw', KeyE: 'yaw', Space: 'brake', ShiftLeft: 'throttle up', ControlLeft: 'throttle down', KeyR: 'throttle up', KeyF: 'get out', KeyG: 'fire', KeyY: 'missiles', KeyB: 'separators', KeyX: 'TNT', KeyC: 'camera', KeyH: 'flip', KeyP: 'pause', KeyM: 'mute', KeyT: 'trim', KeyZ: 'replay', KeyV: 'stress view', KeyO: 'gear', KeyU: 'hook', KeyJ: 'turntables', KeyL: 'turntables', KeyI: 'hinges', KeyK: 'hinges', KeyN: 'reel', KeyM: 'reel', Digit1: 'pistons', Digit2: 'magnet', Digit3: 'parachute', Digit4: 'hover', Digit0: 'flaps', Enter: 'chat', Tab: 'build/run'};
+    const BUILT_IN = {KeyW: 'drive / pitch', KeyS: 'drive / pitch', KeyA: 'steer / roll', KeyD: 'steer / roll', KeyQ: 'yaw', KeyE: 'yaw', Space: 'brake', ShiftLeft: 'throttle up', ControlLeft: 'throttle down', KeyR: 'throttle up', KeyF: 'get out', KeyG: 'fire', KeyY: 'missiles', KeyB: 'separators', KeyX: 'TNT', KeyC: 'camera', KeyH: 'flip', KeyP: 'pause', KeyT: 'trim', KeyZ: 'replay', KeyV: 'stress view', KeyO: 'gear', KeyU: 'hook', KeyJ: 'turntables', KeyL: 'turntables', KeyI: 'hinges', KeyK: 'hinges', KeyN: 'reel', KeyM: 'reel', Digit1: 'pistons', Digit2: 'magnet', Digit3: 'parachute', Digit4: 'hover', Digit0: 'flaps', Enter: 'chat', Tab: 'build/run'};
     // what kind of settings a part has
     function kind(c) {
       const b = BT[c.t];
