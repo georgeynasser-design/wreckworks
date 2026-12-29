@@ -635,7 +635,7 @@ body:has(#compassW:not([hidden])) #hint { top: 148px; }
     <div><h3>Material strength</h3><label for="sStr"><span>weak</span><span id="sStrV">x1.0</span><span>tough</span></label><input id="sStr" type="range" min="0.3" max="3" step="0.1" value="1"></div>
     <div><h3>Weather</h3><div class="row" id="sWx"></div></div>
     <div><h3>Graphics quality</h3><div class="row" id="sQual"></div><p class="note" style="margin-top:6px"><b>Trog mode</b> is the lowest setting, for big builds on slower computers: half resolution, no shadows or reflections, fewer particles and bits of debris, lighter collision checks, and if the physics still can't keep up it runs in slow motion (shown as Sim speed) instead of stuttering.</p></div>
-    <div><h3>Graphics and sound</h3><div class="row"><button class="btn" id="sShadow">Shadows</button><button class="btn" id="sSound">Sound</button></div></div>
+    <div><h3>Graphics and sound</h3><div class="row"><button class="btn" id="sShadow">Shadows</button><button class="btn" id="sRes" title="Draws a slightly softer picture whenever that keeps the game smooth">Auto sharpness</button><button class="btn" id="sSound">Sound</button></div></div>
     <div><h3>Controls</h3>
       <p class="note"><b>W/S</b> drive and pitch · <b>A/D</b> steer and roll · <b>Q/E</b> yaw · <b>Shift/Ctrl</b> throttle · <b>Space</b> brake · <b>X</b> detonate TNT · <b>T</b> trim to stick, <b>[ ]</b> nudge trim · <b>C</b> camera (chase, free, cockpit) · <b>H</b> flip upright · <b>P</b> pause · <b>Enter</b> chat · <b>Tab</b> build/run</p>
       <p class="note">Moving parts: <b>G</b> fire guns (hold to charge the railgun) · <b>Y</b> missiles and mortar · <b>B</b> release separators · <b>1</b> pistons in/out · <b>2</b> magnet on/off · <b>3</b> parachute open/pack · <b>4</b> hover pads on/off · <b>J/L</b> turntables · <b>I/K</b> hinges. Their buttons appear above the controls when your build has them. Boats and hovercraft steer with A/D; tracks steer by slowing one side.</p>
@@ -2231,8 +2231,8 @@ if (typeof module !== 'undefined') module.exports = WorldSky;
      p.x/p.z (or cx/cz, else bbox centre) and p.R0 (or r0, else 5/6 of the bbox half-width).
    - "high: 4 / 64 (L0 128)": every level uses 64 segs (L0 = 256 m chunks at 4 m). 128 segs at L0 broke the triangle budget and the
      rebuild throughput at aircraft speed; the 1 m detail patch carries the close-up detail instead.
-   - Lower tiers keep the planned coverage but use fewer, bigger levels to meet the draw-call budget (visible chunk count depends
-     only on the level count): superlow 1 level of 512 m / 24 segs, low 1 x 1024 m / 80, medium 2 x 512 m / 80 (L0 spacing 21 / 12.8 / 6.4 m).
+   - Every tier has close points near the camera (4, 5 or 8 m apart) and wider ones further out. With one wide-spaced level the lower
+     tiers drew hills a metre or more off the real ground, which then jumped to its true height as you drove up to it.
    - Near roads: per-512 m bucket arrays are built once; buckets within min(coverage, 1500) m are concatenated into ONE mesh when the
      camera changes bucket (1 draw call instead of up to ~20).
    - Extras beyond the plan API: WorldTerrain.dispose(), WorldTerrain._dbg (tests).
@@ -2240,15 +2240,16 @@ if (typeof module !== 'undefined') module.exports = WorldSky;
 const WorldTerrain = (() => {
   'use strict';
   const QT = {   // cs0 = level-0 chunk size; level L chunks are cs0 * 2^L, each level a 4 x 4 ring around the next
-    superlow: {lv: 1, cs0: 512, segs: 24, det: 0, tn: 0, tf: 400, cap: 2000, fs: 2, bud: 1.5, rk: 300},
-    low: {lv: 1, cs0: 1024, segs: 80, det: 96, tn: 150, tf: 600, cap: 6000, fs: 1, bud: 1.5, rk: 800},
-    medium: {lv: 2, cs0: 512, segs: 80, det: 128, tn: 250, tf: 900, cap: 12000, fs: 1, bud: 1.5, rk: 1500},
+    superlow: {lv: 2, cs0: 256, segs: 32, det: 64, tn: 0, tf: 400, cap: 2000, fs: 2, bud: 1.5, rk: 300},
+    low: {lv: 3, cs0: 256, segs: 48, det: 96, tn: 150, tf: 600, cap: 6000, fs: 1, bud: 1.5, rk: 800},
+    medium: {lv: 3, cs0: 256, segs: 64, det: 128, tn: 250, tf: 900, cap: 12000, fs: 1, bud: 1.5, rk: 1500},
     high: {lv: 4, cs0: 256, segs: 64, det: 160, tn: 400, tf: 1400, cap: 25000, fs: 1, bud: 2.5, rk: 3000},
   };
   const NCAP = 5000, BBCAP = 25000, RKCAP = 3000, now = () => performance.now();
   const hasDoc = typeof document !== 'undefined';
   let ctx = null, G = null, Q = QT.high, qn = 'high', built = false, frame = 0;
   let near = null, far = null, mat, matDet, speck;
+  const matt = o => new THREE.MeshPhongMaterial(Object.assign({specular: 0, shininess: 14}, o));   // lit per pixel but without the costly shine: see the shader changes above class View
   const chunks = new Map(), uDet = {value: null};
   let lay = null, want = [], wantKey = '', activeKey = '', active = [];
   const det = {mesh: null, it: null, cx: 1e9, cz: 1e9, S: 0};
@@ -2404,7 +2405,7 @@ const WorldTerrain = (() => {
     if (c.mesh) return true;
     if (!step(c.it, until)) return false;
     const m = c.mesh = new THREE.Mesh(c.geo, mat); c.it = null;
-    m.position.set(c.x0, c.yb, c.z0); m.matrixAutoUpdate = false; m.updateMatrix(); m.receiveShadow = true; m.visible = false; near.add(m);
+    m.position.set(c.x0, c.yb, c.z0); m.matrixAutoUpdate = false; m.updateMatrix(); m.receiveShadow = true; m.visible = false; m.renderOrder = 1; near.add(m);   // after everything that stands on or covers it
     return true;
   }
   function updChunks(cx, cz, until, sync) {
@@ -2422,6 +2423,7 @@ const WorldTerrain = (() => {
         if (all) sel = want.map((w, i) => full[i] || getC(w, w.np));
       }
       if (!sel) for (const i of idx) { if (full[i]) continue; if (!buildC(want[i], want[i].n, lim)) break; }
+      if (!sel && actLay === lay) { const mix = want.map((w, i) => full[i] || getC(w, w.np)); if (mix.every(c => c)) sel = mix; }   // stand-ins showing: swap each finished chunk in as it comes, nearest first
     }
     if (!sel) return;
     const sig = sel.map(c => c.key).join('|');
@@ -2429,6 +2431,7 @@ const WorldTerrain = (() => {
     for (const c of active) if (c.mesh) c.mesh.visible = false;
     active = sel; activeKey = sig; actLay = lay;
     for (const c of active) { c.mesh.visible = true; c.t = frame; }
+    cutDetail();
     const cap = Math.max(100, want.length * 3);
     if (chunks.size > cap) {
       const keep = new Set(sel.map(c => c.key)); for (const w of want) { keep.add(w.key + w.n); keep.add(w.key + w.np); } const old = [...chunks.values()].filter(c => !keep.has(c.key)).sort((a, b) => (a.t || 0) - (b.t || 0));
@@ -2456,7 +2459,15 @@ const WorldTerrain = (() => {
     const j = det.job, m = det.mesh, old = m.geometry; det.it = null;
     m.geometry = j.geo; old.dispose(); m.position.set(j.x0, j.yb, j.z0); m.updateMatrix(); m.visible = true;
     det.cx = j.x0 + j.S / 2; det.cz = j.z0 + j.S / 2; det.S = j.S;
-    const ins = Q.cs0 / Q.segs; uDet.value.set(j.x0 + ins, j.z0 + ins, j.x0 + j.S - ins, j.z0 + j.S - ins);
+    cutDetail();
+  }
+
+  // the ground under the patch is pushed down out of its way, but only where the patch still covers the whole triangle: one triangle in
+  // from its edge, as wide as they are in the chunks shown now (stand-in chunks are coarser), or a trench would show round it
+  function cutDetail() {
+    if (!det.S || !det.mesh.visible) return; const x0 = det.cx - det.S / 2, z0 = det.cz - det.S / 2, x1 = x0 + det.S, z1 = z0 + det.S; let ins = 1;
+    for (const c of active) if (c.x0 < x1 && c.x0 + c.cs > x0 && c.z0 < z1 && c.z0 + c.cs > z0) ins = Math.max(ins, c.cs / c.n);
+    uDet.value.set(x0 + ins, z0 + ins, x1 - ins, z1 - ins);
   }
 
   // ---------- far terrain ----------
@@ -2478,7 +2489,7 @@ const WorldTerrain = (() => {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.BufferAttribute(Nm, 3));
     g.setAttribute('color', new THREE.BufferAttribute(Cl, 3, true)); g.setIndex(new THREE.BufferAttribute(ix, 1));
     if (W.farMesh) { W.farMesh.geometry.dispose(); W.farMesh.geometry = g; }
-    else { W.farMesh = new THREE.Mesh(g, ctx.patchFar(new THREE.MeshStandardMaterial({vertexColors: true, roughness: .96, color: new THREE.Color(SPK, SPK, SPK)}))); W.farMesh.frustumCulled = false; far.add(W.farMesh); }
+    else { W.farMesh = new THREE.Mesh(g, ctx.patchFar(matt({vertexColors: true, color: new THREE.Color(SPK, SPK, SPK)}))); W.farMesh.frustumCulled = false; far.add(W.farMesh); }
     W.fs = fs;
   }
 
@@ -2552,8 +2563,8 @@ const WorldTerrain = (() => {
       }
     }
     W.roadB = new Map(); for (const [k, o] of B) W.roadB.set(k, {p: new Float32Array(o.p), u: new Float32Array(o.u)});
-    W.roadMat = new THREE.MeshStandardMaterial({map: mkRoadTex(), roughness: .88, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -16});
-    W.roads = new THREE.Mesh(new THREE.BufferGeometry(), W.roadMat); W.roads.receiveShadow = true; W.roads.frustumCulled = false; near.add(W.roads); W.roadK = '';
+    W.roadMat = matt({map: mkRoadTex(), polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -16});
+    W.roads = new THREE.Mesh(new THREE.BufferGeometry(), W.roadMat); W.roads.receiveShadow = true; W.roads.frustumCulled = false; W.roads.renderOrder = .6; near.add(W.roads); W.roadK = '';
     return F;
   }
   // a coarse grid interpolates straight over a road cut into a slope, so its triangles can stand metres above the ribbon (holes in
@@ -2649,8 +2660,8 @@ const WorldTerrain = (() => {
     }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
     const Nm = new Float32Array(P.length); for (let i = 1; i < Nm.length; i += 3) Nm[i] = 1; g.setAttribute('normal', new THREE.BufferAttribute(Nm, 3));
-    W.rwMat = new THREE.MeshStandardMaterial({map: mkRwTex(nums), roughness: .9, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -16});
-    W.rw = new THREE.Mesh(g, W.rwMat); W.rw.receiveShadow = true; near.add(W.rw);
+    W.rwMat = matt({map: mkRwTex(nums), polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -16});
+    W.rw = new THREE.Mesh(g, W.rwMat); W.rw.receiveShadow = true; W.rw.renderOrder = .6; near.add(W.rw);
     const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(L, 3)); lg.setAttribute('color', new THREE.Float32BufferAttribute(Lc, 3));
     W.lights = new THREE.Points(lg, new THREE.PointsMaterial({size: 3, sizeAttenuation: false, vertexColors: true, fog: false, toneMapped: false})); W.lights.visible = false; near.add(W.lights);
     return P;
@@ -2735,7 +2746,7 @@ const WorldTerrain = (() => {
     const bb = W.bb = new THREE.InstancedMesh(bg, W.bbMat, BBCAP); bb.count = 0; bb.frustumCulled = false; near.add(bb); bb.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     W.bBuf = [bb.instanceMatrix.array, new Float32Array(BBCAP * 16)]; W.kBuf = [ka.array, new Float32Array(BBCAP)];
     const rg = new THREE.IcosahedronGeometry(1, 1);
-    W.rocks = new THREE.InstancedMesh(rg, W.rockMat = new THREE.MeshStandardMaterial({color: 0x8a8378, roughness: .95, flatShading: true}), RKCAP);
+    W.rocks = new THREE.InstancedMesh(rg, W.rockMat = matt({color: 0x8a8378, flatShading: true}), RKCAP);
     W.rocks.count = 0; W.rocks.frustumCulled = false; W.rocks.receiveShadow = true; near.add(W.rocks);
     W.vCells = new Map(); W.vx = 1e9; W.vz = 1e9; W.vIt = null; W.offs = null; W.nTrees = 0;
   }
@@ -2783,11 +2794,11 @@ const WorldTerrain = (() => {
     ctx = c; G = c.gen; G.ensure(); near = c.near; far = c.far; frame = 0;
     setQ(c.quality || (c.view && c.view.quality) || 'high');
     speck = mkSpeck();
-    mat = api.material = new THREE.MeshStandardMaterial({vertexColors: true, map: speck, roughness: .96});
+    mat = api.material = matt({vertexColors: true, map: speck});
     uDet.value = new THREE.Vector4(1e9, 1e9, -1e9, -1e9);
-    mat.onBeforeCompile = s => { s.uniforms.uDet = uDet; s.vertexShader = 'uniform vec4 uDet;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n{ vec4 wq = modelMatrix * vec4(transformed, 1.0); if (wq.x > uDet.x && wq.x < uDet.z && wq.z > uDet.y && wq.z < uDet.w) transformed.y -= 2.5; }'); };
-    matDet = new THREE.MeshStandardMaterial({vertexColors: true, map: speck, roughness: .9, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4});
-    det.mesh = api.detailMesh = new THREE.Mesh(new THREE.BufferGeometry(), matDet); det.mesh.matrixAutoUpdate = false; det.mesh.receiveShadow = true; det.mesh.visible = false; near.add(det.mesh);
+    mat.onBeforeCompile = s => { s.uniforms.uDet = uDet; s.vertexShader = 'uniform vec4 uDet;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n{ vec4 wq = modelMatrix * vec4(transformed, 1.0); if (wq.x > uDet.x && wq.x < uDet.z && wq.z > uDet.y && wq.z < uDet.w) transformed.y -= 4.0; }'); };
+    matDet = matt({vertexColors: true, map: speck, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4});
+    det.mesh = api.detailMesh = new THREE.Mesh(new THREE.BufferGeometry(), matDet); det.mesh.matrixAutoUpdate = false; det.mesh.receiveShadow = true; det.mesh.visible = false; det.mesh.renderOrder = .8; near.add(det.mesh);
     farCol = null; buildFar(); buildWater(); api.waterMaterial = c.view.matWater;
     const FR = buildRoads(), RW = buildRunways();
     const fg = new THREE.BufferGeometry(), FP = new Float32Array(FR.length + RW.length); FP.set(FR); FP.set(RW, FR.length);
@@ -2833,7 +2844,7 @@ const WorldTerrain = (() => {
     det.it = null; det.cx = 1e9; det.S = 0; farCol = null; built = false; T.n = T.sum = T.max = 0; T.part = [0, 0, 0, 0];
   }
   const api = {build, update, setQuality, coverage, material: null, detailMesh: null, waterMaterial: null, setNight: on => { if (W.lights) W.lights.visible = !!on; }, stats, dispose,
-    _dbg: {chunks, active: () => active, det, W, Q: () => Q, QT, layout: (x, z) => layout(x, z)}};
+    _dbg: {chunks, uDet, active: () => active, det, W, Q: () => Q, QT, layout: (x, z) => layout(x, z)}};
   return api;
 })();
 if (typeof module !== 'undefined') module.exports = WorldTerrain;
@@ -3184,9 +3195,9 @@ const WorldStructures = (() => {
     if (built) { attachScenes(ctx); return; }
     const t0 = performance.now();
     R = {cells: new Map(), L: acc(), far: acc(), turb: [], ang: 0, tod: null, dirty: new Set()};
-    const std = o => new THREE.MeshStandardMaterial(Object.assign({vertexColors: true, roughness: .9}, o)), po = {polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8};
-    R.matB = std({map: facadeTex(false), emissiveMap: facadeTex(true), emissive: 0xffe2b0, emissiveIntensity: 0, roughness: .82, metalness: .05});
-    R.matL = std({roughness: .7, metalness: .15}); R.matDam = std(Object.assign({map: concreteTex()}, po)); R.matArch = std(Object.assign({map: archTex()}, po));
+    const std = o => new THREE.MeshPhongMaterial(Object.assign({vertexColors: true, specular: 0, shininess: 14}, o)), po = {polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8};
+    R.matB = std({map: facadeTex(false), emissiveMap: facadeTex(true), emissive: 0xffe2b0, emissiveIntensity: 0});
+    R.matL = std({}); R.matDam = std(Object.assign({map: concreteTex()}, po)); R.matArch = std(Object.assign({map: archTex()}, po));
     R.matFar = new THREE.MeshLambertMaterial({vertexColors: true}); if (ctx.patchFar) ctx.patchFar(R.matFar);
     const mesh = (g, m, far) => { const o = new THREE.Mesh(g, m); o.matrixAutoUpdate = false; if (far) o.frustumCulled = false; else o.receiveShadow = true; return o; };
     for (const b of G.buildings || []) {
@@ -3206,7 +3217,7 @@ const WorldStructures = (() => {
     if (R.cwA) R.extra.push(mesh(toGeo(R.cwA, true), R.matArch));
     R.damA = R.cwA = null;
     R.rotor = new THREE.InstancedMesh(rotorGeo(), R.matL, max(1, R.turb.length)); R.rotor.count = R.turb.length; R.rotor.frustumCulled = false;
-    R.rubble = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshStandardMaterial({roughness: 1, flatShading: true}), 512);
+    R.rubble = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshPhongMaterial({specular: 0, flatShading: true}), 512);
     R.rubble.count = 0; R.rubble.frustumCulled = false; R.rubble.receiveShadow = true; R.rubble.setColorAt(0, new THREE.Color(1, 1, 1));
     R.buildMs = performance.now() - t0; built = true;
     attachScenes(ctx); refreshRubble();
@@ -3962,7 +3973,8 @@ if (typeof module !== 'undefined') module.exports = WorldActivities;
 const World = (() => {
   'use strict';
   let H = null, ctx = null, sim = null, spawnDone = false, props = null, tPromo = 0, tFeed = 0, lastR = 0, lastCam = null, shown = false;
-  const SPEED_MAX = 25, PROMO_GAP = .25, QCAP = {high: 'high', medium: 'low', low: 'superlow'};
+  let farHook = null, farNow = null;
+  const NEAR_D = .94, SPEED_MAX = 25, PROMO_GAP = .25, QCAP = {high: 'high', medium: 'low', low: 'superlow'};
   const WGRIP = {clear: 1, rain: .62, snow: .38, storm: .58};
   const active = () => !!(H && H.app && H.app.sim && H.app.scene === 'world' && H.app.mode === 'run');
 
@@ -4022,8 +4034,8 @@ const World = (() => {
       ctx = {view, gen: WorldGen, near: new THREE.Group(), far: new THREE.Scene(), farCam: new THREE.PerspectiveCamera(55, 1, 2000, 4e5),
         curve: {value: 0}, patchFar, quality: view.quality, sync: true};
       view.scene.add(ctx.near);
-      // low tier (phones): 48 segs per 1 km chunk (21 m spacing; the 96 m detail patch carries the close-up ground): ~3x fewer triangles
-      const QT = WorldTerrain._dbg && WorldTerrain._dbg.QT; if (QT && QT.low) { if (QT.low.segs > 48) QT.low.segs = 48; QT.low.fs = 2; }   // far mesh at 128 m on low too
+      // low tier (phones): far mesh at 128 m
+      const QT = WorldTerrain._dbg && WorldTerrain._dbg.QT; if (QT && QT.low) { QT.low.fs = 2; }   // far mesh at 128 m on low too
       WorldTerrain.build(ctx); oceanRings();
       WorldStructures.build(ctx); WorldSky.build(ctx); WorldActivities.buildVisual(ctx);
       ctx.buildMs = performance.now() - t0;
@@ -4098,7 +4110,17 @@ const World = (() => {
     fc.near = cam.far * .8; fc.far = 4e5; fc.updateProjectionMatrix(); fc.updateMatrixWorld();
     view.scene.background = null; ctx.far.background = null;   // a Color background would clear the far pass
     const info = R.info; info.autoReset = false; info.reset();
-    R.autoClear = false; R.clear(); R.render(ctx.far, fc); R.clearDepth(); R.render(view.scene, cam); R.autoClear = true;
+    // The near world is drawn first and the far one after it, so land and sky hidden behind the near ground cost nothing. The far world
+    // has to be there before anything see-through is drawn over it, so an unseen first member of the see-through list draws it
+    // (three.js draws solid things, then that list). Each world has its own slice of the depth range, so near always covers far.
+    if (!farHook) {
+      farHook = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({transparent: true, depthWrite: false, colorWrite: false, fog: false}));
+      farHook.geometry.setAttribute('position', new THREE.Float32BufferAttribute(9, 3)); farHook.frustumCulled = false; farHook.renderOrder = -1e9;
+      farHook.onBeforeRender = (r, sc) => { if (!farNow || sc !== farNow.sc) return; const f = farNow; farNow = null; const g = r.getContext(); g.depthRange(NEAR_D, 1); r.render(f.far, f.fc); g.depthRange(0, NEAR_D); };
+      ctx.near.add(farHook);
+    }
+    const gl = R.getContext(); R.autoClear = false; R.clear(); farNow = {sc: view.scene, far: ctx.far, fc};
+    gl.depthRange(0, NEAR_D); R.render(view.scene, cam); gl.depthRange(0, 1); farNow = null; R.autoClear = true;
     info.autoReset = true;
   }
   function init(h) {
@@ -11326,6 +11348,29 @@ class Particles {
   }
 }
 
+// cheaper shaders for the pixels that fill the screen: a material with no shine skips working it out, and the soft shadow edge is
+// blended from 9 samples of the shadow picture (4 on Medium) instead of 16
+{
+  const C = THREE.ShaderChunk, swap = (k, a, b) => { if (C[k].includes(a)) C[k] = C[k].replace(a, b); else console.warn('shader change not made: ' + k); };
+  swap('lights_phong_pars_fragment', 'reflectedLight.directSpecular +=', 'if (material.specularColor.r > 0.0) reflectedLight.directSpecular +=');
+  const s = C.shadowmap_pars_fragment, i = s.indexOf('#elif defined( SHADOWMAP_TYPE_PCF_SOFT )'), j = s.indexOf('#elif defined( SHADOWMAP_TYPE_VSM )', i);
+  const h = s.indexOf('#if defined( SHADOWMAP_TYPE_PCF )');
+  if (h > 0 && i > h && j > i) C.shadowmap_pars_fragment = s.slice(0, h) + `#if defined( SHADOWMAP_TYPE_PCF )
+			vec2 texelSize = vec2( 1.0 ) / shadowMapSize;
+			vec2 f = fract( shadowCoord.xy * shadowMapSize + 0.5 );
+			vec2 uv = shadowCoord.xy - f * texelSize;
+			#define SH( X, Y ) texture2DCompare( shadowMap, uv + texelSize * vec2( X, Y ), shadowCoord.z )
+			shadow = mix( mix( SH( 0.0, 0.0 ), SH( 1.0, 0.0 ), f.x ), mix( SH( 0.0, 1.0 ), SH( 1.0, 1.0 ), f.x ), f.y );
+		#elif defined( SHADOWMAP_TYPE_PCF_SOFT )
+			vec2 texelSize = vec2( 1.0 ) / shadowMapSize;
+			vec2 f = fract( shadowCoord.xy * shadowMapSize );
+			vec2 uv = shadowCoord.xy + ( 0.5 - f ) * texelSize;
+			#define SH( X, Y ) texture2DCompare( shadowMap, uv + texelSize * vec2( X, Y ), shadowCoord.z )
+			#define SHR( Y ) ( ( 1.0 - f.x ) * SH( -1.0, Y ) + SH( 0.0, Y ) + f.x * SH( 1.0, Y ) )
+			shadow = ( ( 1.0 - f.y ) * SHR( -1.0 ) + SHR( 0.0 ) + f.y * SHR( 1.0 ) ) * 0.25;
+		` + s.slice(j);
+}
+
 class View {
   constructor(canvas) {
     const R = this.renderer = new THREE.WebGLRenderer({canvas, antialias: true, powerPreference: 'high-performance'});
@@ -11491,10 +11536,10 @@ class View {
     if (this.matWater) this.matWater.color.setHex(PLs && PLs.water ? PLs.water : this.tod === 'night' ? 0x0f2f3f : wx !== 'clear' ? 0x2a4d5c : 0x1f5d78);
     // wet ground shines, snow whitens it
     if (this.ground && this.ground.material) {
-      const gm = this.ground.material; gm.roughness = wx === 'rain' || wx === 'storm' ? .5 : .96; gm.metalness = wx === 'rain' || wx === 'storm' ? .12 : 0;
+      const gm = this.ground.material; gm.roughness = wx === 'rain' || wx === 'storm' ? .5 : .96; gm.metalness = wx === 'rain' || wx === 'storm' ? .12 : 0; if (gm.specular) gm.specular.setScalar(wx === 'rain' || wx === 'storm' ? .16 : 0);
       gm.color.setRGB(...(wx === 'snow' ? [1.7, 1.74, 1.85] : [1, 1, 1]));
     }
-    if (this.detailMesh) { const dm = this.detailMesh.material; dm.roughness = wx === 'rain' || wx === 'storm' ? .5 : .9; dm.color.setRGB(...(wx === 'snow' ? [1.6, 1.65, 1.75] : [1, 1, 1])); }
+    if (this.detailMesh) { const dm = this.detailMesh.material; dm.roughness = wx === 'rain' || wx === 'storm' ? .5 : .9; if (dm.specular) dm.specular.setScalar(wx === 'rain' || wx === 'storm' ? .16 : 0); dm.color.setRGB(...(wx === 'snow' ? [1.6, 1.65, 1.75] : [1, 1, 1])); }
     // reflections are slow to redo: while the day is passing, every few seconds is plenty
     const nowE = performance.now(); if (WorldSky.mix && this._envAt && nowE - this._envAt < 9000 && this._envKey === this.sceneKey) return; this._envAt = nowE; this._envKey = this.sceneKey;
     this.makeEnv(top, hor, this.tod === 'night' ? 0x0b0a0a : 0x4a4236);
@@ -11901,9 +11946,11 @@ class View {
     }
     for (const k in S) S[k].instanceMatrix.needsUpdate = true;
   }
+  // dots are sized in drawn pixels: fewer pixels, smaller dots, so they look the same size on the screen
+  dotK() { return this.renderer.getPixelRatio() / Math.min(2, window.devicePixelRatio || 1); }
   updateParticles(sim) {
     const A = this.pAdd, N = this.pNorm; let na = 0, nn = 0;
-    const scale = this.h / (2 * Math.tan(55 * Math.PI / 360));
+    const scale = this.h / (2 * Math.tan(55 * Math.PI / 360)) * this.dotK();
     A.u.scale.value = scale; N.u.scale.value = scale;
     for (const p of sim.parts) {
       const t = p.life / p.max;
@@ -11930,7 +11977,8 @@ class View {
       o.geo.attributes.position.needsUpdate = true; o.geo.attributes.pcol.needsUpdate = true; o.geo.attributes.size.needsUpdate = true;
     }
   }
-  render(target) {
+  render(target) { const timed = this.gpuBegin(); try { this.renderBody(target); } finally { if (timed) this.gpuEnd(); } }
+  renderBody(target) {
     const s = this.sun, t = target;
     s.position.set(t.x + this.sunDir.x * 120, t.y + this.sunDir.y * 120, t.z + this.sunDir.z * 120);
     s.target.position.set(t.x, t.y, t.z); s.target.updateMatrixWorld();
@@ -13048,16 +13096,50 @@ Object.assign(View.prototype, {
   setQuality(q) {
     this.quality = q === 'superlow' || q === 'low' || q === 'medium' ? q : 'high';
     const dpr = window.devicePixelRatio || 1, R = this.renderer, lowish = this.quality === 'low' || this.quality === 'superlow';
-    R.setPixelRatio(this.quality === 'superlow' ? Math.min(1, dpr) * .5 : this.quality === 'low' ? Math.min(1, dpr) * .75 : this.quality === 'medium' ? Math.min(dpr, 1.25) : Math.min(dpr, 2));
+    this.prTop = this.quality === 'superlow' ? Math.min(1, dpr) * .5 : this.quality === 'low' ? Math.min(1, dpr) * .75 : this.quality === 'medium' ? Math.min(dpr, 1.25) : Math.min(dpr, 2);
+    this.prLow = Math.min(1, Math.max(.55, (this.quality === 'superlow' ? .4 : .5) / this.prTop)); this.prK = this.autoRes === false ? 1 : Math.max(this.prLow, this.prK || 1); this.gpuT = []; this.resHold = 1;
+    R.setPixelRatio(this.prTop * this.prK);
     if (this.w) R.setSize(this.w, this.h, false);
     const sz = this.quality === 'high' ? 2048 : 1024;
     const shadows = !lowish && this.shadowsOn !== false;
     this.setEnvOn(this.quality !== 'superlow');
     if (this.sun.shadow.mapSize.x !== sz) { this.sun.shadow.mapSize.set(sz, sz); if (this.sun.shadow.map) { this.sun.shadow.map.dispose(); this.sun.shadow.map = null; } }
-    if (R.shadowMap.enabled !== shadows) { R.shadowMap.enabled = shadows; this.sun.castShadow = shadows; this.scene.traverse(o => { if (o.material) [].concat(o.material).forEach(m => { m.needsUpdate = true; }); }); }
+    const st = this.quality === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap, redo = R.shadowMap.type !== st; R.shadowMap.type = st;
+    if (R.shadowMap.enabled !== shadows || redo) { R.shadowMap.enabled = shadows; this.sun.castShadow = shadows; this.scene.traverse(o => { if (o.material) [].concat(o.material).forEach(m => { m.needsUpdate = true; }); }); }
     this.spotCap = lowish ? 0 : 2;
     if (this.fx) this.buildWeather();
   },
+  // Sharpness follows the frame rate: when the graphics chip can't finish a frame in time the picture is drawn with fewer pixels
+  // (never fewer than prLow of them each way), and goes back up when there is time to spare. The chip's own clock says how long a
+  // frame took; a browser that doesn't share it falls back on the time between frames. dt: seconds since the last frame.
+  setRes(k) { k = Math.max(this.prLow, Math.min(1, Math.round(k * 20) / 20)); if (Math.abs(k - this.prK) < .02) return false; this.prK = k; this.renderer.setPixelRatio(this.prTop * k); this.gpuT.length = 0; this.resHold = .7; return true; },
+  tuneRes(dt) {
+    if (this.autoRes === false) { if (this.prK < 1) this.setRes(1); return; }
+    if (document.hidden || dt > .3) { this.resN = this.resT = 0; return; }
+    this.resN = (this.resN || 0) + 1; this.resT = (this.resT || 0) + dt; if ((this.resHold -= dt) > 0) { this.resN = this.resT = 0; return; }
+    if (this.resT < .6) return; const ft = this.resT / this.resN; this.resN = this.resT = 0;
+    if (this.gpuX) {
+      if (this.gpuT.length < 5) return; const g = this.gpuT.slice().sort((a, b) => a - b)[this.gpuT.length >> 1];
+      if (g > 14.5 && ft > 1 / 57) this.setRes(this.prK * Math.max(.75, Math.sqrt(12.5 / g)) - .024);
+      else if (g < 9 && this.prK < 1 && (this.resUp = (this.resUp || 0) + 1) > 3) { this.resUp = 0; this.setRes(this.prK + .05); }
+      else if (g >= 9) this.resUp = 0;
+      return;
+    }
+    // no clock: try fewer pixels when frames are late, and undo it if that didn't help (then it isn't the picture that's slow)
+    if (this.resTry) { const t = this.resTry; this.resTry = null; if (ft > t.ft * .95) { this.setRes(t.k); this.resWait = 40; return; } }
+    if (this.resWait > 0) { this.resWait--; return; }
+    if (ft > 1 / 50) { const t = {k: this.prK, ft}; if (this.setRes(this.prK - .1)) this.resTry = t; this.resUp = 0; }
+    else if (ft < 1 / 57 && this.prK < 1 && (this.resUp = (this.resUp || 0) + 1) > 14) { this.resUp = 0; this.setRes(this.prK + .05); }
+  },
+  // times one frame in three on the graphics chip
+  gpuBegin() {
+    const g = this.renderer.getContext(); if (this.gpuX === undefined) { this.gpuX = g.createQuery && g.getExtension('EXT_disjoint_timer_query_webgl2') || null; this.gpuQ = []; }
+    const X = this.gpuX; if (!X) return false;
+    while (this.gpuQ.length && g.getQueryParameter(this.gpuQ[0], g.QUERY_RESULT_AVAILABLE)) { const q = this.gpuQ.shift(), t = g.getQueryParameter(q, g.QUERY_RESULT) / 1e6; g.deleteQuery(q); if (!g.getParameter(X.GPU_DISJOINT_EXT) && t > 0 && t < 1000) { this.gpuT.push(t); if (this.gpuT.length > 15) this.gpuT.shift(); } }
+    if (this.gpuQ.length > 3 || (this.gpuN = (this.gpuN || 0) + 1) % 3) return false;
+    const q = g.createQuery(); g.beginQuery(X.TIME_ELAPSED_EXT, q); this.gpuQ.push(q); return true;
+  },
+  gpuEnd() { this.renderer.getContext().endQuery(this.gpuX.TIME_ELAPSED_EXT); },
   // reflections on or off (they cost a little on every metal pixel)
   setEnvOn(on) {
     if (this.envOn === on) return; this.envOn = on;
@@ -18866,7 +18948,7 @@ function moveBits(sim, dt) {
   }
 }
 function drawBits(view) {
-  const sc = view.h / (2 * Math.tan(55 * PI / 360)), A = V.lo, B = V.hi; A.u.scale.value = B.u.scale.value = sc; let na = 0, nb = 0; const night = view.tod === 'night' ? .35 : view.tod === 'sunset' ? .8 : 1;
+  const sc = view.h / (2 * Math.tan(55 * PI / 360)) * view.dotK(), A = V.lo, B = V.hi; A.u.scale.value = B.u.scale.value = sc; let na = 0, nb = 0; const night = view.tod === 'night' ? .35 : view.tod === 'sunset' ? .8 : 1;
   for (let i = 0; i < V.n; i++) {
     const k = V.k[i], t = V.l[i] / V.m[i], P = k === BUB ? A : B, n = k === BUB ? na++ : nb++, j = i * 3, s = V.s[i];
     P.p[n * 3] = V.x[j]; P.p[n * 3 + 1] = V.x[j + 1]; P.p[n * 3 + 2] = V.x[j + 2]; const c = n * 4;
@@ -19917,7 +19999,7 @@ const FX = (() => {
     get n() { return n; },
     draw(view, sim) {
       if (V !== view) { V = view; N = new Particles(view, false, 4200); A = new Particles(view, true, 2400); N.pts.renderOrder = 4; A.pts.renderOrder = 5; }
-      const scale = view.h / (2 * Math.tan(55 * Math.PI / 360)); N.u.scale.value = A.u.scale.value = scale;
+      const scale = view.h / (2 * Math.tan(55 * Math.PI / 360)) * view.dotK(); N.u.scale.value = A.u.scale.value = scale;
       if (sim !== sim0) { sim0 = sim; n = next = 0; tl = sim.time; }
       const dt = clamp(sim.time - tl, 0, .05); tl = sim.time;
       let nn = 0, na = 0;
@@ -24027,7 +24109,7 @@ Naval.models.hatch = (o, B, kit) => {
     document.querySelectorAll('#sGrav .btn').forEach(x => x.classList.toggle('on', x.dataset.grav === app.grav));
     document.querySelectorAll('#sAir .btn').forEach(x => x.classList.toggle('on', x.dataset.air === app.air));
     document.querySelectorAll('#sTime .btn').forEach(x => x.classList.toggle('on', +x.dataset.v === app.ts));
-    $('sShadow').classList.toggle('on', app.shadows); $('sScene').value = app.scene;
+    $('sShadow').classList.toggle('on', app.shadows); $('sRes').classList.toggle('on', view.autoRes !== false); $('sScene').value = app.scene;
     pad.userData.mir.visible = app.mirror;
   }
   // ---------- welding ----------
@@ -24868,6 +24950,7 @@ Naval.models.hatch = (o, B, kit) => {
     $('sAir').onclick = e => { const k = e.target.dataset.air; if (!k) return; app.air = k; if (app.sim) applyEnv(app.sim); syncUI(); };
     $('sTime').onclick = e => { const v = e.target.dataset.v; if (!v) return; app.ts = +v; syncUI(); };
     $('sStr').oninput = e => { app.str = +e.target.value; $('sStrV').textContent = 'x' + app.str.toFixed(1); if (app.sim) app.sim.str = app.str; };
+    $('sRes').onclick = () => { view.autoRes = view.autoRes === false; try { localStorage.setItem('wreckworks3d.res', view.autoRes ? '1' : '0'); } catch (x) {} view.setQuality(view.quality); syncUI(); toast(view.autoRes ? 'Auto sharpness on: the picture softens a little when that keeps the game smooth' : 'Auto sharpness off: always full sharpness, even if it is slower'); };
     $('sShadow').onclick = () => { app.shadows = !app.shadows; view.shadowsOn = app.shadows; view.setQuality(view.quality); syncUI(); };
     $('sWx').onclick = e => { const w = e.target.dataset.wx; if (!w) return; app.weather = w; try { localStorage.setItem('wreckworks3d.wx', w); } catch (x) {} if (app.sim) app.sim.setWeather(w); view.setWeather(w); syncUI();
       toast({clear: 'Clear skies', rain: 'Rain: wet roads, less grip', snow: 'Snow: very slippery', storm: 'Storm: strong gusts, lightning, wet roads'}[w]); };
@@ -24896,7 +24979,7 @@ Naval.models.hatch = (o, B, kit) => {
   function autoQuality() {
     if (app.quality !== 'auto' || app.mode !== 'run' || Replay.on || document.hidden) { app.qSlow = 0; return; }
     if (app.ftAvg > 1 / 34) app.qSlow = (app.qSlow || 0) + .1; else app.qSlow = Math.max(0, (app.qSlow || 0) - .05);
-    if (app.qSlow > 4 && view.quality !== 'superlow') {
+    if (app.qSlow > 4 && view.quality !== 'superlow' && !(view.autoRes !== false && view.gpuX && view.prK > view.prLow + .01 && view.gpuT.length && view.gpuT[view.gpuT.length >> 1] > 14)) {   // fewer pixels first, then a lower quality
       app.qSlow = 0; const q = view.quality === 'high' ? 'medium' : view.quality === 'medium' ? 'low' : 'superlow'; view.setQuality(q); app.ftAvg = 1 / 60;
       if (app.sim) app.sim.setLite(q === 'superlow');
       toast('Quality set to ' + qName(q).toLowerCase() + ' to keep things smooth (Settings to change)'); syncUI();
@@ -26316,6 +26399,7 @@ Naval.models.hatch = (o, B, kit) => {
   }
   function frameBody(now) {
     const dt = Math.min(.05, (now - last) / 1000); last = now;
+    if (app.lastNow) view.tuneRes((now - app.lastNow) / 1000);
     app.ftAvg = (app.ftAvg || 1 / 60) * .97 + Math.min(.2, (now - (app.lastNow || now)) / 1000) * .03; app.lastNow = now;
     if (app.mode === 'run' && app.sim && Replay.on) {
       // instant replay: the game is paused, the recording poses the world, the camera orbits slowly
@@ -26456,6 +26540,7 @@ Naval.models.hatch = (o, B, kit) => {
   view.tod = app.tod;
   try { const w = localStorage.getItem('wreckworks3d.wx'); if (WEATHERS.some(x => x[1] === w)) app.weather = w; } catch (e) {}
   try { const q = localStorage.getItem('wreckworks3d.q'); if (QUALS.some(x => x[1] === q)) app.quality = q; } catch (e) {}
+  try { view.autoRes = localStorage.getItem('wreckworks3d.res') !== '0'; } catch (e) {}
   view.weather = app.weather; view.setQuality(app.quality === 'auto' ? autoPick() : app.quality);
   Sound.on = app.sound;
   Naval.app = app; Naval.view = view; Naval.toast = toast; Naval.updateActs = () => updateActs(); Naval.goScene = k => goScene(k); Naval.setThrottle = v => setThrottle(v); Naval.cam = cam; Naval.restart = () => { if (app.mode === 'run') startRun(); else setMode('run'); };
@@ -27516,12 +27601,12 @@ Naval.on('camera', c => {
 });
 const draw = () => { if (view.sceneKey === 'world' && typeof World !== 'undefined' && view.env && view.env.visible) World.render(view); else view.renderer.render(view.scene, view.camera); };
 function shoot() {
-  const R = view.renderer, pr = R.getPixelRatio(), k = big ? Math.min(2, 8000 / (view.w * pr), 8000 / (view.h * pr)) : 1, out = document.createElement('canvas');
+  const R = view.renderer, now = R.getPixelRatio(), pr = view.prTop || now, k = big ? Math.min(2, 8000 / (view.w * pr), 8000 / (view.h * pr)) : 1, out = document.createElement('canvas');
   // draw a fresh frame and copy it at once, before the browser clears the drawing buffer; the look is painted in as it's copied
   try {
-    if (k > 1) { R.setPixelRatio(pr * k); R.setSize(view.w, view.h, false); } draw();
+    if (pr * k !== now) { R.setPixelRatio(pr * k); R.setSize(view.w, view.h, false); } draw();   // always at full sharpness
     out.width = cv.width; out.height = cv.height; const g = out.getContext('2d'); if (LOOKS[look][1]) g.filter = LOOKS[look][1]; g.drawImage(cv, 0, 0);
-  } catch (e) { UP.toast('Couldn\'t take the photo'); return null; } finally { if (k > 1) { R.setPixelRatio(pr); R.setSize(view.w, view.h, false); draw(); } }
+  } catch (e) { UP.toast('Couldn\'t take the photo'); return null; } finally { if (pr * k !== now) { R.setPixelRatio(now); R.setSize(view.w, view.h, false); draw(); } }
   const d = new Date(), z = n => String(n).padStart(2, '0'), sc = (W.SCENES[app.scene] && W.SCENES[app.scene].n || 'Wreckworks').replace(/[^\w ]+/g, '').trim().replace(/ +/g, '-');
   out.toBlob(b => {
     if (!b) { UP.toast('Couldn\'t save the photo'); return; } const a = document.createElement('a'); a.href = URL.createObjectURL(b);

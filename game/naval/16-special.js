@@ -104,7 +104,7 @@ const FX = (() => {
     get n() { return n; },
     draw(view, sim) {
       if (V !== view) { V = view; N = new Particles(view, false, 4200); A = new Particles(view, true, 2400); N.pts.renderOrder = 4; A.pts.renderOrder = 5; }
-      const scale = view.h / (2 * Math.tan(55 * Math.PI / 360)); N.u.scale.value = A.u.scale.value = scale;
+      const scale = view.h / (2 * Math.tan(55 * Math.PI / 360)) * view.dotK(); N.u.scale.value = A.u.scale.value = scale;
       if (sim !== sim0) { sim0 = sim; n = next = 0; tl = sim.time; }
       const dt = clamp(sim.time - tl, 0, .05); tl = sim.time;
       let nn = 0, na = 0;

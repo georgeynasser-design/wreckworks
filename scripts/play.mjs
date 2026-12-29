@@ -5,6 +5,7 @@
 //   shot(file, [w,h]) save a PNG of the page
 //   wait(ms)          let the game run
 //   log(...)          print
+//   cmd(method, params) a raw DevTools command (Profiler.start, Emulation...)
 // At most 3 run at once on this computer (the rest queue), so many testers can share it.
 import {spawn} from 'node:child_process';
 import {createServer} from 'node:http';
@@ -18,6 +19,7 @@ const [steps, page = path.join(root, 'game/index.html')] = process.argv.slice(2)
 if (!steps) { console.error('usage: node scripts/play.mjs steps.js [page.html]'); process.exit(2); }
 
 // ---- a slot, so only a few browsers run at a time ----
+const [W, H, DPR] = (process.env.PLAY_SIZE || '1280x760x1').split('x').map(Number);   // PLAY_SIZE=2560x1440x1: page size and pixel ratio
 const SLOTS = 3, lockRoot = path.join(os.tmpdir(), 'wreckworks-play-slots'); await mkdir(lockRoot, {recursive: true});
 let slot = null;
 for (let tries = 0; slot === null; tries++) {
@@ -46,7 +48,7 @@ await new Promise(r => server.listen(0, '127.0.0.1', r));
 const url = `http://127.0.0.1:${server.address().port}/`;
 const prof = await mkdtemp(path.join(os.tmpdir(), 'wwplay-'));
 const chrome = spawn('google-chrome', ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + prof, '--no-first-run', '--no-default-browser-check', '--mute-audio', '--autoplay-policy=no-user-gesture-required',
-  ...(process.env.PLAY_GPU ? ['--use-angle=gl-egl', '--enable-gpu', '--disable-gpu-vsync', '--disable-frame-rate-limit'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']), '--ignore-gpu-blocklist', '--window-size=1280,760', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', 'about:blank'], {stdio: ['ignore', 'ignore', 'pipe']});
+  ...(process.env.PLAY_GPU ? ['--use-angle=gl-egl', '--enable-gpu', '--disable-gpu-vsync', '--disable-frame-rate-limit'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']), '--ignore-gpu-blocklist', '--window-size=' + W + ',' + H, '--disable-background-timer-throttling', '--disable-renderer-backgrounding', 'about:blank'], {stdio: ['ignore', 'ignore', 'pipe']});
 let ws, id = 0; const pend = new Map(), errs = [];
 const done = async code => { try { chrome.kill('SIGKILL'); } catch (e) {} server.close(); await new Promise(r => setTimeout(r, 200)); await rm(prof, {recursive: true, force: true}).catch(() => {}); await rm(slot, {recursive: true, force: true}); process.exit(code); };
 const guard = setTimeout(() => { console.error('play: gave up after 5 minutes'); done(3); }, 5 * 60e3); guard.unref();
@@ -63,7 +65,7 @@ try {
   };
   const cmd = (method, params) => new Promise((ok, no) => { pend.set(++id, [ok, no]); ws.send(JSON.stringify({id, method, params: params || {}})); });
   await cmd('Runtime.enable'); await cmd('Page.enable');
-  await cmd('Emulation.setDeviceMetricsOverride', {width: 1280, height: 760, deviceScaleFactor: 1, mobile: false});
+  await cmd('Emulation.setDeviceMetricsOverride', {width: W, height: H, deviceScaleFactor: DPR, mobile: false});
   await cmd('Page.navigate', {url: url + (process.env.PLAY_QUERY || '')});
   const ev = async code => { const r = await cmd('Runtime.evaluate', {expression: `(async()=>{${/\breturn\b/.test(code) ? code : 'return (' + code + ')'}})()`, awaitPromise: true, returnByValue: true}); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception && r.exceptionDetails.exception.description || r.exceptionDetails.text); return r.result.value; };
   const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -71,7 +73,7 @@ try {
   if (!up) { console.error('the game did not start'); errs.forEach(e => console.error(e)); await done(1); }
   const shot = async (file, size) => { if (size) { await cmd('Emulation.setDeviceMetricsOverride', {width: size[0], height: size[1], deviceScaleFactor: 1, mobile: false}); await wait(400); } const r = await cmd('Page.captureScreenshot', {format: 'png'}); await mkdir(path.dirname(path.resolve(file)), {recursive: true}); await writeFile(file, Buffer.from(r.data, 'base64')); console.log('saved ' + file); };
   const fn = (await import(pathToFileURL(path.resolve(steps)).href)).default;
-  await fn({ev, shot, wait, log: (...a) => console.log(...a)});
+  await fn({ev, shot, wait, cmd, log: (...a) => console.log(...a)});
   if (errs.length) { console.log('PAGE ERRORS (' + errs.length + '):'); [...new Set(errs)].slice(0, 12).forEach(e => console.log('  ' + e)); }
   else console.log('no page errors');
   await done(errs.length ? 1 : 0);

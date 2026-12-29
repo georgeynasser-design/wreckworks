@@ -43,12 +43,12 @@ Naval.on('camera', c => {
 });
 const draw = () => { if (view.sceneKey === 'world' && typeof World !== 'undefined' && view.env && view.env.visible) World.render(view); else view.renderer.render(view.scene, view.camera); };
 function shoot() {
-  const R = view.renderer, pr = R.getPixelRatio(), k = big ? Math.min(2, 8000 / (view.w * pr), 8000 / (view.h * pr)) : 1, out = document.createElement('canvas');
+  const R = view.renderer, now = R.getPixelRatio(), pr = view.prTop || now, k = big ? Math.min(2, 8000 / (view.w * pr), 8000 / (view.h * pr)) : 1, out = document.createElement('canvas');
   // draw a fresh frame and copy it at once, before the browser clears the drawing buffer; the look is painted in as it's copied
   try {
-    if (k > 1) { R.setPixelRatio(pr * k); R.setSize(view.w, view.h, false); } draw();
+    if (pr * k !== now) { R.setPixelRatio(pr * k); R.setSize(view.w, view.h, false); } draw();   // always at full sharpness
     out.width = cv.width; out.height = cv.height; const g = out.getContext('2d'); if (LOOKS[look][1]) g.filter = LOOKS[look][1]; g.drawImage(cv, 0, 0);
-  } catch (e) { UP.toast('Couldn\'t take the photo'); return null; } finally { if (k > 1) { R.setPixelRatio(pr); R.setSize(view.w, view.h, false); draw(); } }
+  } catch (e) { UP.toast('Couldn\'t take the photo'); return null; } finally { if (pr * k !== now) { R.setPixelRatio(now); R.setSize(view.w, view.h, false); draw(); } }
   const d = new Date(), z = n => String(n).padStart(2, '0'), sc = (W.SCENES[app.scene] && W.SCENES[app.scene].n || 'Wreckworks').replace(/[^\w ]+/g, '').trim().replace(/ +/g, '-');
   out.toBlob(b => {
     if (!b) { UP.toast('Couldn\'t save the photo'); return; } const a = document.createElement('a'); a.href = URL.createObjectURL(b);

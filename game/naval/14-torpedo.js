@@ -645,7 +645,7 @@ function moveBits(sim, dt) {
   }
 }
 function drawBits(view) {
-  const sc = view.h / (2 * Math.tan(55 * PI / 360)), A = V.lo, B = V.hi; A.u.scale.value = B.u.scale.value = sc; let na = 0, nb = 0; const night = view.tod === 'night' ? .35 : view.tod === 'sunset' ? .8 : 1;
+  const sc = view.h / (2 * Math.tan(55 * PI / 360)) * view.dotK(), A = V.lo, B = V.hi; A.u.scale.value = B.u.scale.value = sc; let na = 0, nb = 0; const night = view.tod === 'night' ? .35 : view.tod === 'sunset' ? .8 : 1;
   for (let i = 0; i < V.n; i++) {
     const k = V.k[i], t = V.l[i] / V.m[i], P = k === BUB ? A : B, n = k === BUB ? na++ : nb++, j = i * 3, s = V.s[i];
     P.p[n * 3] = V.x[j]; P.p[n * 3 + 1] = V.x[j + 1]; P.p[n * 3 + 2] = V.x[j + 2]; const c = n * 4;
