@@ -36,7 +36,7 @@ function hotK(L, T) {   // strength left at T degrees
   for (let i = 2; i < n; i += 2) if (T < L[i]) return L[i - 1] + (L[i + 1] - L[i - 1]) * (T - L[i - 2]) / (L[i] - L[i - 2]);
   return L[n - 1];
 }
-const FL = {wood: 1, teak: 1, plastic: 1, foam: 1, rubber: 1, tnt: 1, carbon: 1};   // catches fire when hot
+const FL = {wood: 320, teak: 320, plastic: 320, foam: 320, rubber: 320, tnt: 320, carbon: 600};   // catches fire when this hot. Wings and flaps are carbon: a tail a few metres behind a jet gets hot, but doesn't burn
 
 // ---------- one world's numbers ----------
 const grow = (a, n, v) => { const b = new Float32Array(n); if (v) b.fill(v); if (a) b.set(a); return b; };
@@ -163,7 +163,7 @@ function heat(s, C, dt) {
       for (const l of B.welds) { if (s.lf[l] & BROKEN) continue; const p = s.nb[s.la[l]], o = p === b ? s.nb[s.lb[l]] : p; if (o < 0 || !(U[o] < U[b])) continue; const O = blocks[o]; if (O.dead || O.ghost) continue; const d = (U[b] - U[o]) * Math.min(.08, Math.min(mk, matOf(O).k) * dt * .25); U[b] -= d; U[o] += d * ca / cap(s, o, O); }
       if (B.sid === P && u > hT) { hT = u; hot = b; }
       if (u > 500 && Math.random() < Math.min(.5, (u - 500) / 900)) { const i = B.n[Math.random() * 8 | 0]; s.puff(px[i], py[i], pz[i], 'flame', s.vx[i], s.vy[i], s.vz[i], .25 + u / 3000, .2); }
-      if (u > 320 && FL[B.mat] && !(B.burn > 0) && !inv(s, B.n[0]) && Math.random() < dt) s.ignite(b, 2);
+      if (u > FL[B.mat] && !(B.burn > 0) && !inv(s, B.n[0]) && Math.random() < dt) s.ignite(b, 2);
       if (u > 280 && B.boom && !B.fuse && !B.bt.nuke && !inv(s, B.n[0])) B.fuse = .5;
     }
     H[b] = u > 10 ? hotK(matOf(B).hot, u + 20) : 1;   // rates() puts it into the beams

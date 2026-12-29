@@ -23795,7 +23795,17 @@ Naval.models.hatch = (o, B, kit) => {
   const GRAV = {scene: ['Scene', null], earth: ['Earth', 9.81], mars: ['Mars', 3.72], moon: ['Moon', 1.62], zero: ['Zero-g', 0]};
   const AIR = {scene: ['Scene', null], sea: ['Sea level', 1.225], thin: ['Thin', .4], vac: ['Vacuum', 0]};
   const TIMES = [['1x', 1], ['1/2x', .5], ['1/4x', .25]];
-  const TRIMS = {plane: .3, jet: .27, bomber: .45, gearjet: .27};
+  const TRIMS = {plane: .3, jet: .27, bomber: .45};
+  // A ready-made plane's trim is only right for that plane, but it used to stay on through every change, and be saved with whatever it
+  // had become: a nose that wouldn't stay down. So one the player didn't set (trimMine) goes once the wings or engines are different
+  const LIFTS = c => { const b = BT[c.t]; return b.aero || b.cwing || b.eng || b.prop || b.tjet || b.ice; };
+  function checkTrim() {
+    if (!app.trim || app.trimMine) return;
+    const from = ['plane', 'jet', 'bomber'].filter(k => Math.abs(app.trim - TRIMS[k]) < .006); if (!from.length) return;   // no ready-made one: the player's own
+    const sig = cs => cs.filter(LIFTS).map(c => [c.i, c.j, c.k, c.t, c.r | 0].join()).sort().join(' '), now = sig([...app.cells.values()]);
+    if (from.some(k => sig([...cellMap(PRESETS[k].make()).values()]) === now)) return;
+    app.trim = 0; save(); toast('Trim set to 0: it was left over from another plane');
+  }
   const WINDS = [['Calm', 0], ['Breeze', 1], ['Gale', 2]];
   const app = {mode: 'run', cells: new Map(), hist: [], tool: 'alu', erase: false, rot: 0, mirror: true, cat: 0,
     scene: 'proving', grav: 'scene', air: 'scene', ts: 1, str: 1, trim: 0, throttle: 0, sim: null, preview: null,
@@ -23862,13 +23872,14 @@ Naval.models.hatch = (o, B, kit) => {
   const cellRow = c => { const q = [c.i, c.j, c.k, c.t, c.r, c.c || 0, c.u !== undefined ? c.u : -1, c.e ? modT(c.t).pack(c.e) : 0, c.lk || 0, c.m || 0, c.w || 0, c.cfg || 0]; let n = q.length; while (n > 5 && q[n - 1] === ROW_DEF[n - 1]) n--; return q.slice(0, n); };
   const rowCell = q => normCell({i: q[0], j: q[1], k: q[2], t: q[3], r: q[4], c: q[5], u: q[6], e: q[7] ? modT(q[3]).unpack(q[7]) : null, lk: Array.isArray(q[8]) ? q[8] : null, m: q[9], w: q[10], cfg: q[11] || null});
   // a build whose lowest part is under the floor (some ready-made boats and planes) is lifted onto it: parts down there can't be reached, saved in a share code or sent to a friend
-  function setCells(cs) {
+  function setCells(cs) { app.cells = cellMap(cs); }
+  function cellMap(cs) {
     let lo = 0; for (const c of cs) if (c.j < lo) lo = c.j; if (lo < 0) cs = cs.map(c => Object.assign({}, c, {j: c.j - lo}));
-    app.cells = new Map(cs.filter(c => BT[c.t]).map(c => { const o = normCell(c); return [o.i + ',' + o.j + ',' + o.k, o]; }));
+    return new Map(cs.filter(c => BT[c.t]).map(c => { const o = normCell(c); return [o.i + ',' + o.j + ',' + o.k, o]; }));
   }
   function save() {
     const sc = app.scene === 'arena' ? (app.prevScene || 'proving') : app.scene;
-    try { localStorage.setItem('wreckworks3d.v1', JSON.stringify({c: cellsArr().map(cellRow), s: sc, trim: app.trim})); } catch (e) {}
+    try { localStorage.setItem('wreckworks3d.v1', JSON.stringify({c: cellsArr().map(cellRow), s: sc, trim: app.trim, tm: app.trimMine ? 1 : 0})); } catch (e) {}
   }
   function load() {
     try {
@@ -23876,7 +23887,7 @@ Naval.models.hatch = (o, B, kit) => {
       if (d && Array.isArray(d.c)) {
         for (const q of d.c) if (Array.isArray(q) && BT[q[3]]) { const c = rowCell(q); app.cells.set(c.i + ',' + c.j + ',' + c.k, c); }
         if (hasScene(d.s) && d.s !== 'arena' && !SCENES[d.s].hidden) app.scene = d.s;
-        if (typeof d.trim === 'number') app.trim = d.trim;
+        if (typeof d.trim === 'number') { app.trim = d.trim; app.trimMine = !!d.tm; }
       }
     } catch (e) {}
     if (!app.cells.size) setCells(PRESETS.buggy.make());
@@ -23892,7 +23903,7 @@ Naval.models.hatch = (o, B, kit) => {
     sim.str = app.str; sim._g0 = sim.g; sim._rho0 = sim.rho;
   }
   function startRun() {
-    const cells = cellsArr();
+    checkTrim(); const cells = cellsArr();
     const slot = app.forceSlot !== undefined ? app.forceSlot : Net.takeSlot(k => spawnPoint(cells, app.scene, k)); app.forceSlot = undefined;
     if (Replay.on) Replay.stop();
     if (app.sim && app.sim.sceneKey === 'leo') Orbit.saveAll(app.sim);
@@ -24071,8 +24082,8 @@ Naval.models.hatch = (o, B, kit) => {
 
   // ---------- UI construction ----------
   // load a ready-made vehicle or a saved build over the current one (Undo brings the old one back)
-  function takePreset(k, quiet) { pushHist(); setCells(PRESETS[k].make()); app.trim = TRIMS[k] || 0; changed(); cam.dist = Math.max(14, extent() * 2.6); if (!quiet) toast(PRESETS[k].n + ' loaded' + (TRIMS[k] ? ', trim set' : '')); }
-  function takeSave(g) { const r = decodeBuild(g.code); if (!r || r.err) { toast(codeError(r)); return false; } pushHist(); setCells(r.cells); if (typeof g.trim === 'number') app.trim = g.trim; changed(); cam.dist = Math.max(14, extent() * 2.6); return true; }
+  function takePreset(k, quiet) { pushHist(); setCells(PRESETS[k].make()); app.trim = TRIMS[k] || 0; app.trimMine = false; changed(); cam.dist = Math.max(14, extent() * 2.6); if (!quiet) toast(PRESETS[k].n + ' loaded' + (TRIMS[k] ? ', trim set' : '')); }
+  function takeSave(g) { const r = decodeBuild(g.code); if (!r || r.err) { toast(codeError(r)); return false; } pushHist(); setCells(r.cells); if (typeof g.trim === 'number') { app.trim = g.trim; app.trimMine = !!g.tm; } changed(); cam.dist = Math.max(14, extent() * 2.6); return true; }
   // little silhouettes for the shapes (side view, nose to the right)
   const FORM_SVG = {slope: 'M2 20 L22 20 L2 2 Z', corner: 'M2 20 L22 20 L2 2 Z M2 20 L12 14', icorner: 'M2 20 L22 20 L22 9 L13 2 L2 2 Z', slab: 'M2 20 L22 20 L22 11 L2 11 Z', panel: 'M2 20 L22 20 L22 17 L2 17 Z',
     cyl: 'M2 4 L22 4 L22 18 L2 18 Z', cone: 'M2 2 L22 11 L2 20 Z', nose: 'M2 2 C14 2 22 7 22 11 C22 15 14 20 2 20 Z', sphere: 'M12 2 A9 9 0 1 1 11.9 2 Z', pyramid: 'M2 2 L22 11 L2 20 Z M2 11 L22 11',
@@ -24609,7 +24620,7 @@ Naval.models.hatch = (o, B, kit) => {
   // ---------- builder editing ----------
   function pushHist() { app.hist.push(JSON.stringify(cellsArr())); if (app.hist.length > 120) app.hist.shift(); app.fut = []; }
   // undo keeps what it took back, so redo (Ctrl+Y or Ctrl+Shift+Z) can put it back; any new edit clears that
-  function undo() { const s = app.hist.pop(); if (!s) { toast('Nothing to undo'); return; } (app.fut = app.fut || []).push(JSON.stringify(cellsArr())); setCells(JSON.parse(s)); changed(); }
+  function undo() { const w = app.trimWas; if (w && w.n === app.hist.length) { app.trim = w.t; app.trimMine = w.m; } app.trimWas = null; const s = app.hist.pop(); if (!s) { toast('Nothing to undo'); return; } (app.fut = app.fut || []).push(JSON.stringify(cellsArr())); setCells(JSON.parse(s)); changed(); }
   function redo() { const s = app.fut && app.fut.pop(); if (!s) { toast('Nothing to redo'); return; } app.hist.push(JSON.stringify(cellsArr())); setCells(JSON.parse(s)); changed(); }
   function changed() { save(); if (app.mode === 'build') rebuildPreview(); if (engSetOpen()) { if (!iceCells().length) closeEngSet(); else engMarks(); } engBtn(); weldMarks(); selRefresh(); }
   function engBtn() { const has = [...app.cells.values()].some(c => c.t === 'ice'), b = $('tEngSet'); if (b.hidden === has) b.hidden = !has; b.classList.toggle('on', engSetOpen()); }
@@ -24878,11 +24889,11 @@ Naval.models.hatch = (o, B, kit) => {
     });
     let tt = 0;
     $('pTrim').addEventListener('pointerdown', () => { tt = performance.now(); });
-    $('pTrim').addEventListener('pointerup', () => { if (performance.now() - tt > 550) { app.trim = 0; toast('Trim reset'); } else trimToStick(); save(); });
+    $('pTrim').addEventListener('pointerup', () => { if (performance.now() - tt > 550) { app.trim = 0; app.trimMine = true; toast('Trim reset'); } else trimToStick(); save(); });
   }
   function setThrottle(v) { app.throttle = Math.max(0, Math.min(1, v)); if (app.sim) app.sim.input.throttle = app.throttle; }
   function stickPitch() { return (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0) + stick.y + (touch.pitchD ? 1 : 0) - (touch.pitchU ? 1 : 0); }
-  function trimToStick() { app.trim = Math.max(-1, Math.min(1, app.trim - stickPitch() * .5)); toast('Trim ' + (app.trim >= 0 ? 'nose up ' : 'nose down ') + Math.round(Math.abs(app.trim) * 100) + '%'); }
+  function trimToStick() { app.trimMine = true; app.trim = Math.max(-1, Math.min(1, app.trim - stickPitch() * .5)); toast('Trim ' + (app.trim >= 0 ? 'nose up ' : 'nose down ') + Math.round(Math.abs(app.trim) * 100) + '%'); }
 
   // ---------- keyboard ----------
   const HELD = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'KeyR', 'KeyF', 'KeyG', 'KeyJ', 'KeyL', 'KeyI', 'KeyK', 'KeyY', 'KeyN', 'KeyM'];
@@ -24933,9 +24944,9 @@ Naval.models.hatch = (o, B, kit) => {
     if (c === 'Digit0') toggleGadget('flaps');
     if (c === 'Equal') toggleGadget('trail');
     if (c === 'KeyP') { app.paused = !app.paused; syncUI(); }
-    if (c === 'KeyT') { if (e && e.shiftKey) { app.trim = 0; toast('Trim reset'); } else trimToStick(); save(); }
-    if (c === 'BracketLeft') { app.trim = Math.max(-1, app.trim - .05); save(); }
-    if (c === 'BracketRight') { app.trim = Math.min(1, app.trim + .05); save(); }
+    if (c === 'KeyT') { if (e && e.shiftKey) { app.trim = 0; app.trimMine = true; toast('Trim reset'); } else trimToStick(); save(); }
+    if (c === 'BracketLeft') { app.trimMine = true; app.trim = Math.max(-1, app.trim - .05); save(); }
+    if (c === 'BracketRight') { app.trimMine = true; app.trim = Math.min(1, app.trim + .05); save(); }
     if (c === 'KeyC') cycleCam();
     if (c === 'KeyV') { app.stress = !app.stress; syncUI(); }
     if ((c === 'Period' || c === 'Comma') && app.sim) app.sim.input.shift = c === 'Period' ? 1 : -1;
@@ -24961,7 +24972,7 @@ Naval.models.hatch = (o, B, kit) => {
     $('sTod').onclick = e => { const t = e.target.dataset.tod; if (!t) return; app.tod = t; try { localStorage.setItem('wreckworks3d.tod', t); } catch (x) {} if (app.mode === 'run') view.setTime(t); else view.tod = t; syncUI(); };
     $('tMirror').onclick = () => { app.mirror = !app.mirror; syncUI(); };
     $('tRot').onclick = rotate; $('tRoll').onclick = roll; $('tUndo').onclick = undo; $('tRedo').onclick = redo;
-    $('tClear').onclick = () => { pushHist(); app.cells.clear(); app.cells.set('0,0,0', {i: 0, j: 0, k: 0, t: 'cockpit', r: 0}); changed(); toast('Cleared. The cockpit sets which way is forward.'); };
+    $('tClear').onclick = () => { pushHist(); app.trimWas = {n: app.hist.length, t: app.trim, m: app.trimMine}; app.trim = 0; app.trimMine = false; app.cells.clear(); app.cells.set('0,0,0', {i: 0, j: 0, k: 0, t: 'cockpit', r: 0}); changed(); toast('Cleared. The cockpit sets which way is forward.'); };
     $('tPreset').onchange = e => { const k = e.target.value; if (k) takePreset(k); e.target.value = ''; };
     document.querySelectorAll('[data-rt]').forEach(b => b.onclick = () => { app.rt = b.dataset.rt; syncUI(); });
     { const bar = document.querySelector('.runbar'), mb = $('rMin'), K = 'wreckworks3d.barMin';
@@ -25004,7 +25015,7 @@ Naval.models.hatch = (o, B, kit) => {
       const name = ($('gName').value || '').trim() || 'Build ' + new Date().toLocaleDateString();
       const list = garage().filter(x => x.name !== name);
       if (list.length >= GMAX) { toast('Garage full (' + GMAX + '). Delete a build first.'); return; }
-      list.unshift({name, date: Date.now(), code: encodeBuild(), trim: app.trim});
+      list.unshift({name, date: Date.now(), code: encodeBuild(), trim: app.trim, tm: app.trimMine ? 1 : 0});
       if (!setGarage(list)) toast('Could not save: this browser is blocking storage'); else toast('Saved "' + name + '"');
       $('gName').value = ''; renderGarage();
     };
@@ -25219,7 +25230,7 @@ Naval.models.hatch = (o, B, kit) => {
   function loadCode(code, label) {
     const r = decodeBuild(code);
     if (!r || r.err) { toast(codeError(r)); return false; }
-    pushHist(); setCells(r.cells); if (typeof r.trim === 'number') app.trim = r.trim; changed();
+    pushHist(); setCells(r.cells); if (typeof r.trim === 'number') { app.trim = r.trim; app.trimMine = false; } changed();
     if (app.mode === 'run') startRun();
     toast('Loaded ' + (label ? label + ': ' : '') + r.cells.length + ' blocks');
     return true;
@@ -25281,7 +25292,7 @@ Naval.models.hatch = (o, B, kit) => {
       { const u = dc && dc.cells ? buildThumb(g.code, dc.cells) : ''; if (u) row.querySelector('img').src = u; }
       row.querySelector('b').textContent = g.name;
       const [ld, del] = row.querySelectorAll('button');
-      ld.onclick = () => { const r = decodeBuild(g.code); if (!r || r.err) { toast(codeError(r)); return; } pushHist(); setCells(r.cells); if (typeof g.trim === 'number') app.trim = g.trim; changed(); toast('Loaded "' + g.name + '"'); $('garage').hidden = true; };
+      ld.onclick = () => { const r = decodeBuild(g.code); if (!r || r.err) { toast(codeError(r)); return; } pushHist(); setCells(r.cells); if (typeof g.trim === 'number') { app.trim = g.trim; app.trimMine = !!g.tm; } changed(); toast('Loaded "' + g.name + '"'); $('garage').hidden = true; };
       del.onclick = () => confirmTap(del, () => { Cloud.tomb('garage', g.name); setGarage(garage().filter(x => x.name !== g.name)); renderGarage(); toast('Deleted "' + g.name + '"'); });
       el.appendChild(row);
     }
@@ -28744,7 +28755,7 @@ function hotK(L, T) {   // strength left at T degrees
   for (let i = 2; i < n; i += 2) if (T < L[i]) return L[i - 1] + (L[i + 1] - L[i - 1]) * (T - L[i - 2]) / (L[i] - L[i - 2]);
   return L[n - 1];
 }
-const FL = {wood: 1, teak: 1, plastic: 1, foam: 1, rubber: 1, tnt: 1, carbon: 1};   // catches fire when hot
+const FL = {wood: 320, teak: 320, plastic: 320, foam: 320, rubber: 320, tnt: 320, carbon: 600};   // catches fire when this hot. Wings and flaps are carbon: a tail a few metres behind a jet gets hot, but doesn't burn
 
 // ---------- one world's numbers ----------
 const grow = (a, n, v) => { const b = new Float32Array(n); if (v) b.fill(v); if (a) b.set(a); return b; };
@@ -28871,7 +28882,7 @@ function heat(s, C, dt) {
       for (const l of B.welds) { if (s.lf[l] & BROKEN) continue; const p = s.nb[s.la[l]], o = p === b ? s.nb[s.lb[l]] : p; if (o < 0 || !(U[o] < U[b])) continue; const O = blocks[o]; if (O.dead || O.ghost) continue; const d = (U[b] - U[o]) * Math.min(.08, Math.min(mk, matOf(O).k) * dt * .25); U[b] -= d; U[o] += d * ca / cap(s, o, O); }
       if (B.sid === P && u > hT) { hT = u; hot = b; }
       if (u > 500 && Math.random() < Math.min(.5, (u - 500) / 900)) { const i = B.n[Math.random() * 8 | 0]; s.puff(px[i], py[i], pz[i], 'flame', s.vx[i], s.vy[i], s.vz[i], .25 + u / 3000, .2); }
-      if (u > 320 && FL[B.mat] && !(B.burn > 0) && !inv(s, B.n[0]) && Math.random() < dt) s.ignite(b, 2);
+      if (u > FL[B.mat] && !(B.burn > 0) && !inv(s, B.n[0]) && Math.random() < dt) s.ignite(b, 2);
       if (u > 280 && B.boom && !B.fuse && !B.bt.nuke && !inv(s, B.n[0])) B.fuse = .5;
     }
     H[b] = u > 10 ? hotK(matOf(B).hot, u + 20) : 1;   // rates() puts it into the beams
