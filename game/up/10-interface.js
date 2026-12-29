@@ -26,7 +26,7 @@ css.textContent = `
 #upMore { position: absolute; right: 8px; top: 48px; z-index: 12; display: grid; gap: 4px; padding: 6px; border-radius: 6px; background: var(--panel); border: 1px solid var(--line); } #upMore button { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border: 0; border-radius: 4px; background: var(--panel2); font-size: 15px; text-align: left; } #upMore svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 #bMore { display: none; }
 @media (max-width: 760px) { #bMore { display: grid; } #bPhoto, #bHelp, #bReset { display: none; } }
-@media (max-width: 430px) { .brand i { display: none; } #top { gap: 5px; padding-left: 8px; padding-right: 8px; } .seg button { padding: 7px 9px; } }
+@media (max-width: 430px) { .brand i { display: none; } #top .ic { width: 30px; } #top { gap: 5px; padding-left: 8px; padding-right: 8px; } .seg button { padding: 7px 9px; } }
 .upgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }
 .upcard { position: relative; text-align: left; border: 1px solid var(--line); border-radius: 6px; padding: 54px 10px 9px; min-height: 104px; overflow: hidden; background: var(--panel2); display: flex; flex-direction: column; gap: 3px; }
 .upcard::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 48px; background: var(--art); }
@@ -245,9 +245,11 @@ addEventListener('keydown', e => {
   vw.after(fw);
   let vol = +ld('wreckworks3d.vol', 1); if (!(vol >= 0 && vol <= 1.5)) vol = 1;
   const S = W.Sound, BASE = .55;
-  const apply = () => { $('upVol').value = vol; $('upVolV').textContent = Math.round(vol * 100) + '%'; if (S.master && app.sound) S.master.gain.setTargetAtTime(BASE * vol, S.ctx.currentTime, .03); };
+  // sounds under water don't go through the master volume: they get the same volume and mute here
+  const wet = () => { Naval.wetVol = app.sound ? vol : 0; if (Naval.soundWet && S.ctx) Naval.soundWet.gain.setTargetAtTime(BASE * Naval.wetVol, S.ctx.currentTime, .04); };
+  const apply = () => { wet(); $('upVol').value = vol; $('upVolV').textContent = Math.round(vol * 100) + '%'; if (S.master && app.sound) S.master.gain.setTargetAtTime(BASE * vol, S.ctx.currentTime, .03); };
   // Sound makes its master gain on the first tap; set ours once it exists, and again whenever sound is switched back on
-  S.mute = on => { S.on = on; if (on) S.init(); if (S.master) S.master.gain.setTargetAtTime(on ? BASE * vol : 0, S.ctx.currentTime, .05); };
+  S.mute = on => { S.on = on; wet(); if (on) S.init(); if (S.master) S.master.gain.setTargetAtTime(on ? BASE * vol : 0, S.ctx.currentTime, .05); };
   const init = S.init.bind(S); S.init = () => { const had = !!S.ctx; init(); if (!had && S.master) S.master.gain.value = BASE * vol; };
   $('upVol').addEventListener('input', e => { vol = +e.target.value; sv('wreckworks3d.vol', vol); apply(); if (vol > 0 && !app.sound) sb.click(); });
   apply();

@@ -25,6 +25,7 @@ button { cursor: pointer; }
 
 #top { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; pointer-events: none; }
 #top > * { pointer-events: auto; }
+#bMute .snd-off, #bMute.off .snd-on { display: none; } #bMute.off .snd-off { display: inline; }
 .brand { font-size: 19px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; display: flex; align-items: center; gap: 8px; text-shadow: 0 1px 2px rgba(0,0,0,.6); }
 .brand::before { content: ''; width: 10px; height: 18px; background: repeating-linear-gradient(135deg, var(--amber) 0 4px, var(--ink) 4px 8px); border: 1px solid var(--amber); }
 .brand span { color: var(--amber); }
@@ -580,6 +581,7 @@ body:has(#compassW:not([hidden])) #hint { top: 148px; }
     <div class="seg"><button id="mBuild">Build</button><button id="mRun" class="on">Run</button></div>
     <div class="top-r">
       <button class="ic" id="bNet" title="Play online (Enter to chat)" aria-label="Play online with friends"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.5 2.7-6 6-6s6 2.5 6 6"/><circle cx="17" cy="9" r="2.6"/><path d="M16 14.2c2.9.2 5 2.5 5 5.8"/></svg><span class="badge" id="nCount" hidden>1</span></button>
+      <button class="ic" id="bMute" title="Mute (M)" aria-label="Mute" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="snd-on" d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11"/><path class="snd-off" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
       <button class="ic" id="bPause" title="Pause (P)" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></svg></button>
       <button class="ic" id="bReset" title="Reset" aria-label="Reset"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 3-6.2"/><path d="M4 4v5h5"/></svg></button>
       <button class="ic" id="bSet" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button>
@@ -823,7 +825,7 @@ body:has(#compassW:not([hidden])) #hint { top: 148px; }
         <span><button class="kb" data-code="KeyW">W</button><button class="kb" data-code="KeyS">S</button>drive, pitch</span><span><button class="kb" data-code="KeyA">A</button><button class="kb" data-code="KeyD">D</button>steer, roll</span><span><button class="kb" data-code="KeyQ">Q</button><button class="kb" data-code="KeyE">E</button>yaw</span>
         <span><button class="kb" data-code="ShiftLeft">⇧</button><button class="kb" data-code="ControlLeft">Ctrl</button>throttle</span><span><button class="kb" data-code="Space">Space</button>brake</span><span><button class="kb" data-code="KeyT">T</button>trim</span>
         <span><button class="kb" data-code="KeyX">X</button>detonate TNT</span><span><button class="kb" data-code="Digit9">9</button>open / shut doors</span><span><button class="kb" data-code="KeyC">C</button>camera</span><span><button class="kb" data-code="KeyH">H</button>flip</span>
-        <span><button class="kb" data-code="KeyG">G</button>fire</span><span><button class="kb" data-code="KeyY">Y</button>missiles</span><span><button class="kb" data-code="KeyZ">Z</button>replay</span>
+        <span><button class="kb" data-code="KeyG">G</button>fire</span><span><button class="kb" data-code="KeyY">Y</button>missiles</span><span><button class="kb" data-code="KeyZ">Z</button>replay</span><span><button class="kb" data-code="KeyM">M</button>mute</span>
         <span><button class="kb" data-code="Digit5">5</button>EMP</span><span><button class="kb" data-code="Digit6">6</button>shield</span><span><button class="kb" data-code="Digit7">7</button>flares</span>
         <span><button class="kb" data-code="Digit8">8</button>smoke</span><span><button class="kb" data-code="KeyU">U</button><button class="kb" data-code="KeyN">N</button><button class="kb" data-code="KeyM">M</button>hook, reel</span><span><button class="kb" data-code="KeyO">O</button>landing gear</span><span><button class="kb" data-code="Digit0">0</button>flaps</span><span><button class="kb" data-code="Equal">=</button>smoke trail</span><span><button class="kb" data-code="Comma">,</button><button class="kb" data-code="Period">.</button>shift down/up (manual)</span>
       </div>
@@ -4160,12 +4162,16 @@ let CHUTE_RIP = 4.5e4;   // a parachute canopy tears above this drag force (N): 
 const LF_BROKEN = 1, LF_WELD = 2, LF_RIGID = 4;
 const DIRS = [[1, 0, 0], [0, 1, 0], [-1, 0, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 const WING_OR = [[0, 1], [0, 2], [1, 2], [1, 0], [2, 1], [2, 0]];   // [chord axis, normal axis] in block-local axes
-const HASH = 16384, HMASK = HASH - 1, CELL = 2;
+const HASH = 16384, HMASK = HASH - 1, CELL = 2, VL_M = .14;   // VL_M: how much further off (m) the self-touch pairs are kept from
 const WHEEL = {R: .7, N: 16, W: .4, TMAX: 900, OMAX: 46, BRAKE: 2600, STEER: .5};
 const ICE_TMAX = 9000;
 const JET_LOCAL = 14000;   // most jet thrust (N) pushed through the engine's own block   // most torque one wheel takes from a combustion engine (N m)
 
-function growArr(a, n) { const b = new a.constructor(n); b.set(a.length > n ? a.subarray(0, n) : a); return b; }
+// The physics reads the same place in a dozen of these lists at once. Lists that all start at the top of a memory page would share the
+// same few lines of the processor's fast memory and keep pushing each other out, so each one starts a little further in than the last.
+let arrN = 0;
+function newArr(C, n) { return new C(new ArrayBuffer(n * C.BYTES_PER_ELEMENT + 4096), (arrN++ * 5 % 64) * 64, n); }
+function growArr(a, n) { const b = newArr(a.constructor, n); b.set(a.length > n ? a.subarray(0, n) : a); return b; }
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 
 // Lift/drag coefficients for a finite wing panel. a = angle of attack (rad), cl0 = camber lift.
@@ -4240,32 +4246,32 @@ class Sim {
   }
   _growN(n) {
     for (const k of ['px', 'py', 'pz', 'vx', 'vy', 'vz', 'fx', 'fy', 'fz', 'nm', 'nim', 'nr', 'nmu', 'nvol', 'nsea'])
-      this[k] = this[k] ? growArr(this[k], n) : new Float64Array(n);
+      this[k] = this[k] ? growArr(this[k], n) : newArr(Float64Array, n);
     for (const k of ['nb', 'ns', 'ncx', 'ncy', 'ncz', 'nxA', 'nxS', 'nty'])
-      this[k] = this[k] ? growArr(this[k], n) : new Int32Array(n);
-    this.nf = this.nf ? growArr(this.nf, n) : new Uint8Array(n);
-    for (const k of ['nspin', 'nref']) this[k] = this[k] ? growArr(this[k], n) : new Float32Array(n);
+      this[k] = this[k] ? growArr(this[k], n) : newArr(Int32Array, n);
+    this.nf = this.nf ? growArr(this.nf, n) : newArr(Uint8Array, n);
+    for (const k of ['nspin', 'nref']) this[k] = this[k] ? growArr(this[k], n) : newArr(Float32Array, n);
     // a shape's corner points that lie outside its solid touch other blocks at the nearest point of the solid instead
     // (nout = 1, noff = that point relative to the corner, in its block's axes)
-    this.nout = this.nout ? growArr(this.nout, n) : new Uint8Array(n);
-    this.noff = this.noff ? growArr(this.noff, n * 3) : new Float32Array(n * 3);
+    this.nout = this.nout ? growArr(this.nout, n) : newArr(Uint8Array, n);
+    this.noff = this.noff ? growArr(this.noff, n * 3) : newArr(Float32Array, n * 3);
     this.capN = n;
   }
   _growL(n) {
     for (const k of ['lk', 'lc', 'l0', 'l00', 'lbf', 'lyf', 'lcf', 'lpe', 'lps', 'ls'])
-      this[k] = this[k] ? growArr(this[k], n) : new Float64Array(n);
-    for (const k of ['la', 'lb', 'lbk']) this[k] = this[k] ? growArr(this[k], n) : new Int32Array(n);
-    this.lf = this.lf ? growArr(this.lf, n) : new Uint8Array(n);
+      this[k] = this[k] ? growArr(this[k], n) : newArr(Float64Array, n);
+    for (const k of ['la', 'lb', 'lbk']) this[k] = this[k] ? growArr(this[k], n) : newArr(Int32Array, n);
+    this.lf = this.lf ? growArr(this.lf, n) : newArr(Uint8Array, n);
     this.capL = n;
   }
   _growB(n) {
-    this.bc = this.bc ? growArr(this.bc, n * 3) : new Float64Array(n * 3);
-    this.binv = this.binv ? growArr(this.binv, n * 9) : new Float64Array(n * 9);
-    this.bdl = this.bdl ? growArr(this.bdl, n * 3) : new Float64Array(n * 3);
-    this.bax = this.bax ? growArr(this.bax, n * 9) : new Float64Array(n * 9);
-    this.baf = this.baf ? growArr(this.baf, n * 3) : new Float64Array(n * 3);
-    this.bst = this.bst ? growArr(this.bst, n) : new Int32Array(n).fill(-1);
-    this.bdeg = this.bdeg ? growArr(this.bdeg, n) : new Uint8Array(n);
+    this.bc = this.bc ? growArr(this.bc, n * 3) : newArr(Float64Array, n * 3);
+    this.binv = this.binv ? growArr(this.binv, n * 9) : newArr(Float64Array, n * 9);
+    this.bdl = this.bdl ? growArr(this.bdl, n * 3) : newArr(Float64Array, n * 3);
+    this.bax = this.bax ? growArr(this.bax, n * 9) : newArr(Float64Array, n * 9);
+    this.baf = this.baf ? growArr(this.baf, n * 3) : newArr(Float64Array, n * 3);
+    this.bst = this.bst ? growArr(this.bst, n) : newArr(Int32Array, n).fill(-1);
+    this.bdeg = this.bdeg ? growArr(this.bdeg, n) : newArr(Uint8Array, n);
     this.capB = n;
   }
   newStruct(o) {
@@ -4287,8 +4293,8 @@ class Sim {
   }
   rebuildActive() {
     const aw = this.awakeS, nf = this.nf, ns = this.ns;
-    if (this.actN.length < this.nN) this.actN = new Int32Array(this.capN);
-    if (this.actL.length < this.nL) this.actL = new Int32Array(this.capL);
+    if (this.actN.length < this.nN) this.actN = newArr(Int32Array, this.capN);
+    if (this.actL.length < this.nL) this.actL = newArr(Int32Array, this.capL);
     let n = 0;
     const gh = [];
     for (let i = 0; i < this.nN; i++) {
@@ -4303,7 +4309,7 @@ class Sim {
     this.nActL = n;
     this.actB = [];
     for (let b = 0; b < this.blocks.length; b++) { const B = this.blocks[b]; if (!B.dead && aw[B.sid]) this.actB.push(b); }
-    this.dirtyAct = false;
+    this.dirtyAct = false; this.vlOK = false;
   }
   addNode(x, y, z, m, o) {
     o = o || {};
@@ -4395,7 +4401,37 @@ class Sim {
   // A vehicle touching itself (crumpling, a folding arm) is looked for only every selfEvery-th time, with a wider reach
   // to cover how far its parts can move in between, and those pairs are kept until the next look; in between, a block
   // only looks at the grid when another object's bounding box comes near it. Most of a big build's nodes are its own,
-  // so this saves most of the work.
+  // so this saves most of the work. A look also keeps every pair up to VL_M further off (vlN, vlB). Until parts of the vehicle
+  // have moved that far compared with each other (vlMove), the next looks only go through those: an unbent vehicle, however
+  // fast it goes, needs a full look a few times a second instead of 120.
+  // the furthest any two parts of one vehicle can have moved towards each other since the last full look: the fastest any point
+  // moves compared with its vehicle turning and travelling as one solid piece, added up over time
+  vlMove() {
+    const dt = this.vlT || 0; this.vlT = 0; if (!this.vlOK) return;
+    const {nf, ns, nb, nm, px, py, pz, vx, vy, vz, actN, nAct} = this, S = this._vs && this._vs.length >= this.structs.length * 19 ? this._vs : (this._vs = new Float64Array(this.structs.length * 38)); S.fill(0, 0, this.structs.length * 19);
+    const skip = NF_NOSELF | NF_SHARD | NF_PROJ | NF_MISSILE, use = i => (nf[i] & NF_ALIVE) && (nb[i] >= 0 || !(nf[i] & skip));
+    for (let a = 0; a < nAct; a++) {   // mass, centre, velocity
+      const i = actN[a]; if (!use(i)) continue; const o = ns[i] * 19, m = nm[i];
+      S[o] += m; S[o + 1] += m * px[i]; S[o + 2] += m * py[i]; S[o + 3] += m * pz[i]; S[o + 4] += m * vx[i]; S[o + 5] += m * vy[i]; S[o + 6] += m * vz[i];
+    }
+    for (let o = 0, e = this.structs.length * 19; o < e; o += 19) if (S[o] > 0) for (let k = 1; k < 7; k++) S[o + k] /= S[o];
+    for (let a = 0; a < nAct; a++) {   // spin: angular momentum and inertia
+      const i = actN[a]; if (!use(i)) continue; const o = ns[i] * 19, m = nm[i], x = px[i] - S[o + 1], y = py[i] - S[o + 2], z = pz[i] - S[o + 3], u = vx[i] - S[o + 4], v = vy[i] - S[o + 5], w = vz[i] - S[o + 6];
+      S[o + 7] += m * (y * w - z * v); S[o + 8] += m * (z * u - x * w); S[o + 9] += m * (x * v - y * u);
+      S[o + 10] += m * (y * y + z * z); S[o + 11] += m * (x * x + z * z); S[o + 12] += m * (x * x + y * y); S[o + 13] -= m * x * y; S[o + 14] -= m * x * z; S[o + 15] -= m * y * z;
+    }
+    for (let o = 0, e = this.structs.length * 19; o < e; o += 19) {
+      if (!(S[o] > 0)) continue; const A = S[o + 10], B = S[o + 11], C = S[o + 12], D = S[o + 13], E = S[o + 14], F = S[o + 15], x = S[o + 7], y = S[o + 8], z = S[o + 9];
+      const a = B * C - F * F, b = E * F - D * C, c = D * F - B * E, det = A * a + D * b + E * c; if (!(Math.abs(det) > 1e-9)) continue;
+      S[o + 16] = (a * x + b * y + c * z) / det; S[o + 17] = (b * x + (A * C - E * E) * y + (D * E - A * F) * z) / det; S[o + 18] = (c * x + (D * E - A * F) * y + (A * B - D * D) * z) / det;
+    }
+    let d2 = 0;
+    for (let a = 0; a < nAct; a++) {
+      const i = actN[a]; if (!use(i)) continue; const o = ns[i] * 19, x = px[i] - S[o + 1], y = py[i] - S[o + 2], z = pz[i] - S[o + 3], p = S[o + 16], q = S[o + 17], r = S[o + 18];
+      const u = vx[i] - S[o + 4] - (q * z - r * y), v = vy[i] - S[o + 5] - (r * x - p * z), w = vz[i] - S[o + 6] - (p * y - q * x), e = u * u + v * v + w * w; if (e > d2) d2 = e;
+    }
+    const d = Math.sqrt(d2), was = this.vlD || 0; this.vlD = d; this.vlGone += (2.4 * Math.max(d, was) + .4) * dt; if (!(this.vlGone < VL_M)) this.vlOK = false;
+  }
   buildPairs() {
     if (this.dirtyAct) this.rebuildActive();
     const nf = this.nf, ns = this.ns, aw = this.awakeS, px = this.px, py = this.py, pz = this.pz;
@@ -4404,24 +4440,37 @@ class Sim {
     if (!this.hO) this.hO = new Int32Array(HASH);
     const ncx = this.ncx, ncy = this.ncy, ncz = this.ncz, hA = this.hA, hO = this.hO, nxA = this.nxA, actN = this.actN, nAct = this.nAct, nr = this.nr, nout = this.nout;
     const cellOf = (x, y, z, i) => { const cx = Math.floor(x / CELL), cy = Math.floor(y / CELL), cz = Math.floor(z / CELL); ncx[i] = cx; ncy[i] = cy; ncz[i] = cz; return ((cx * 73856093) ^ (cy * 19349663) ^ (cz * 83492791)) & HMASK; };
-    hA.fill(-1); hO.fill(-1);
+    // touching itself: looked for every selfEvery-th time, kept in between (spn, spb)
+    const every = Math.max(1, this.selfEvery || 1), selfNow = ((this.bpN = (this.bpN || 0) + 1) % every) === 0 || this.dirtySelf;
+    if (selfNow) this.vlMove();
+    const fromList = selfNow && every > 1 && this.vlOK && !this.dirtySelf, look = selfNow && !fromList, keep = look && every > 1, M = keep ? VL_M : 0, margin = every > 1 ? .08 * every : 0;
     let maxR = 0, anyO = false;
     // bounding box of each object with awake (or remote) nodes
     const nS = this.structs.length;
     if (!this.sbb || this.sbb.length < nS * 6) { this.sbb = new Float64Array(nS * 12); this.sbbOn = new Uint8Array(nS * 2); }
-    const sbb = this.sbb, sbbOn = this.sbbOn, sl = []; sbbOn.fill(0, 0, nS);
-    const put = i => {
+    const sbb = this.sbb, sbbOn = this.sbbOn, sl = this.sbbL = []; sbbOn.fill(0, 0, nS);
+    const box = i => {
       const sd = ns[i], o = sd * 6, x = px[i], y = py[i], z = pz[i];
       if (!sbbOn[sd]) { sbbOn[sd] = 1; sl.push(sd); sbb[o] = sbb[o + 3] = x; sbb[o + 1] = sbb[o + 4] = y; sbb[o + 2] = sbb[o + 5] = z; }
       else { if (x < sbb[o]) sbb[o] = x; else if (x > sbb[o + 3]) sbb[o + 3] = x; if (y < sbb[o + 1]) sbb[o + 1] = y; else if (y > sbb[o + 4]) sbb[o + 4] = y; if (z < sbb[o + 2]) sbb[o + 2] = z; else if (z > sbb[o + 5]) sbb[o + 5] = z; }
-      if (nout[i]) { const h = cellOf(px[i], py[i], pz[i], i); nxA[i] = hO[h]; hO[h] = i; anyO = true; return; }
+      if (nout[i]) anyO = true; else if (nr[i] > maxR) maxR = nr[i];
+    };
+    const put = i => {
+      if (nout[i]) { const h = cellOf(px[i], py[i], pz[i], i); nxA[i] = hO[h]; hO[h] = i; return; }
       const cx = Math.floor(px[i]), cy = Math.floor(py[i]), cz = Math.floor(pz[i]); ncx[i] = cx; ncy[i] = cy; ncz[i] = cz;
       const h = ((cx * 73856093) ^ (cy * 19349663) ^ (cz * 83492791)) & HMASK; nxA[i] = hA[h]; hA[h] = i;
-      if (nr[i] > maxR) maxR = nr[i];
     };
-    for (let a = 0; a < nAct; a++) { const i = actN[a]; if (nf[i] & NF_ALIVE) put(i); }
+    for (let a = 0; a < nAct; a++) { const i = actN[a]; if (nf[i] & NF_ALIVE) box(i); }
     const ghostN = this.ghostN || [], nocol = this.nocolS;
-    for (const i of ghostN) { if (!(nf[i] & NF_ALIVE) || nocol[ns[i]]) continue; put(i); }
+    for (const i of ghostN) { if (!(nf[i] & NF_ALIVE) || nocol[ns[i]]) continue; box(i); }
+    // the grid is only needed for a full look, or when two objects' boxes come within reach of each other
+    let grid = look; const far = 3 + maxR + margin;
+    for (let u = 0; u < sl.length && !grid; u++) for (let v = u + 1; v < sl.length; v++) { const o = sl[u] * 6, q = sl[v] * 6; if (sbb[o] < sbb[q + 3] + far && sbb[q] < sbb[o + 3] + far && sbb[o + 1] < sbb[q + 4] + far && sbb[q + 1] < sbb[o + 4] + far && sbb[o + 2] < sbb[q + 5] + far && sbb[q + 2] < sbb[o + 5] + far) { grid = true; break; } }
+    if (grid) {
+      hA.fill(-1); hO.fill(-1);
+      for (let a = 0; a < nAct; a++) { const i = actN[a]; if (nf[i] & NF_ALIVE) put(i); }
+      for (const i of ghostN) { if (!(nf[i] & NF_ALIVE) || nocol[ns[i]]) continue; put(i); }
+    }
     const blocks = this.blocks, hS = this.hS, nxS = this.nxS, hBS = this.hBS, nxB = this.nxB, sbc = this.sbc;
     if (this.dirtyS) {
       hS.fill(-1); hBS.fill(-1);
@@ -4456,15 +4505,14 @@ class Sim {
       if (np >= this.pairCap) { this.pairCap *= 2; this.pn = growArr(this.pn, this.pairCap); this.pb = growArr(this.pb, this.pairCap); }
       this.pn[np] = n; this.pb[np] = b; np++;
     };
-    // touching itself: looked for every selfEvery-th time, kept in between (sn/sb)
-    const every = Math.max(1, this.selfEvery || 1), selfNow = ((this.bpN = (this.bpN || 0) + 1) % every) === 0 || this.dirtySelf;
-    const margin = every > 1 ? .08 * every : 0;
     if (!this.spn) { this.spn = new Int32Array(1024); this.spb = new Int32Array(1024); this.spN = 0; }
     let sp = 0;
     const addSelf = (n, b) => {
       if (sp >= this.spn.length) { this.spn = growArr(this.spn, sp * 2); this.spb = growArr(this.spb, sp * 2); }
       this.spn[sp] = n; this.spb[sp] = b; sp++;
     };
+    if (!this.vlN) { this.vlN = new Int32Array(1024); this.vlB = new Int32Array(1024); this.vlC = 0; }
+    if (keep) { this.vlC = 0; this.vlOK = true; this.vlGone = 0; this.vlT = 0; this.vlD = 0; }
     // a candidate node n for block B (centre cx, cy, cz; reach R); mode 0: everything, 1: other objects only
     const test = (B, b, n, cx, cy, cz, R, mode) => {
       const nbk = nb[n]; if (nbk === b || !(nf[n] & NF_ALIVE)) return;
@@ -4481,8 +4529,11 @@ class Sim {
           const o = nbk * 3, p = b * 3, d0 = bg[o] - bg[p], d1 = bg[o + 1] - bg[p + 1], d2 = bg[o + 2] - bg[p + 2]; if (d0 >= -1 && d0 <= 1 && d1 >= -1 && d1 <= 1 && d2 >= -1 && d2 <= 1) return;
         }
       }
-      const ex = px[n] - cx, ey = py[n] - cy, ez = pz[n] - cz, rr = R + nr[n] + (nout[n] ? .75 : 0) + (self ? margin : 0);
-      if (ex * ex + ey * ey + ez * ez > rr * rr) return;
+      const ex = px[n] - cx, ey = py[n] - cy, ez = pz[n] - cz, rr = R + nr[n] + (nout[n] ? .75 : 0) + (self ? margin : 0), dd = ex * ex + ey * ey + ez * ez;
+      if (self && keep && dd <= (rr + VL_M) * (rr + VL_M)) {
+        const c = this.vlC++; if (c >= this.vlN.length) { this.vlN = growArr(this.vlN, c * 2); this.vlB = growArr(this.vlB, c * 2); } this.vlN[c] = n; this.vlB[c] = b;
+      }
+      if (dd > rr * rr) return;
       if (self && every > 1) addSelf(n, b); else add(n, b);
     };
     // which sleeping boxes each awake object comes within reach of (2.5 m: a block's radius, the margins, a big node
@@ -4500,7 +4551,7 @@ class Sim {
       const N = B.n; let cx = 0, cy = 0, cz = 0;
       for (let q = 0; q < 8; q++) { const i = N[q]; cx += px[i]; cy += py[i]; cz += pz[i]; }
       cx /= 8; cy /= 8; cz /= 8;
-      const R = B.rad + .3, Rs = R + maxR + margin;
+      const R = B.rad + .3, Rs = R + maxR + margin + M;
       // anything else near it? (another object's box, grown by the reach)
       let other = false;
       for (const sd of sl) {
@@ -4508,8 +4559,8 @@ class Sim {
         if (cx > sbb[o] - Rs && cx < sbb[o + 3] + Rs && cy > sbb[o + 1] - Rs && cy < sbb[o + 4] + Rs && cz > sbb[o + 2] - Rs && cz < sbb[o + 5] + Rs) { other = true; break; }
       }
       // awake nodes: the 1 m cells the reach touches
-      if (selfNow || other) {
-        const mode = selfNow ? 0 : 1;
+      if (look || other) {
+        const mode = look ? 0 : 1;
         const x0 = Math.floor(cx - Rs), x1 = Math.floor(cx + Rs), y0 = Math.floor(cy - Rs), y1 = Math.floor(cy + Rs), z0 = Math.floor(cz - Rs), z1 = Math.floor(cz + Rs);
         for (let qx = x0; qx <= x1; qx++) for (let qy = y0; qy <= y1; qy++) for (let qz = z0; qz <= z1; qz++) {
           const h = ((qx * 73856093) ^ (qy * 19349663) ^ (qz * 83492791)) & HMASK;
@@ -4517,7 +4568,7 @@ class Sim {
         }
       }
       // shape corners that reach further (when they could matter), and sleeping nodes (when one is near): 2 m cells
-      const doO = anyO && (selfNow || other), Ln = near[B.sid], doS = !!Ln && inNear(Ln, cx, cy, cz);
+      const doO = anyO && (look || other), Ln = near[B.sid], doS = !!Ln && inNear(Ln, cx, cy, cz);
       if (!doO && !doS) continue;
       const kx = Math.floor(cx / CELL), ky = Math.floor(cy / CELL), kz = Math.floor(cz / CELL);
       for (let pass = doO ? 0 : 1; pass < (doS ? 2 : 1); pass++) {
@@ -4525,7 +4576,7 @@ class Sim {
         for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
           const qx = kx + dx, qy = ky + dy, qz = kz + dz;
           const h = ((qx * 73856093) ^ (qy * 19349663) ^ (qz * 83492791)) & HMASK;
-          for (let n = head[h]; n >= 0; n = nxt[n]) { if (ncx[n] === qx && ncy[n] === qy && ncz[n] === qz) test(B, b, n, cx, cy, cz, R, pass === 0 && !selfNow ? 1 : 0); }
+          for (let n = head[h]; n >= 0; n = nxt[n]) { if (ncx[n] === qx && ncy[n] === qy && ncz[n] === qz) test(B, b, n, cx, cy, cz, R, pass === 0 && !look ? 1 : 0); }
         }
       }
     }
@@ -4549,6 +4600,15 @@ class Sim {
     }
     // the vehicle-touching-itself pairs: new ones if this was a look, else the ones kept from the last look
     if (every > 1) {
+      if (fromList) {   // the pairs kept by the last full look, those close enough now
+        let lb = -1, B = null, x = 0, y = 0, z = 0;
+        for (let k = 0; k < this.vlC; k++) {
+          const n = this.vlN[k], b = this.vlB[k];
+          if (b !== lb) { lb = b; B = blocks[b]; const N = B.n; x = y = z = 0; for (let q = 0; q < 8; q++) { const i = N[q]; x += px[i]; y += py[i]; z += pz[i]; } x /= 8; y /= 8; z /= 8; }
+          if (B.dead || nocol[B.sid] || !(nf[n] & NF_ALIVE) || (nf[n] & NF_NOSELF) || ns[n] !== B.sid) continue;
+          const ex = px[n] - x, ey = py[n] - y, ez = pz[n] - z, rr = B.rad + .3 + nr[n] + (nout[n] ? .75 : 0) + margin; if (ex * ex + ey * ey + ez * ez <= rr * rr) addSelf(n, b);
+        }
+      }
       if (selfNow) { this.spN = sp; this.dirtySelf = false; }
       for (let k = 0; k < this.spN; k++) add(this.spn[k], this.spb[k]);
     }
@@ -4647,17 +4707,32 @@ class Sim {
     }
   }
 
+  // the highest ground in a box round each vehicle (x0, x1, z0, z1, height), from the boxes buildPairs has just worked out
+  capGround() {
+    const T = this.terrain; if (!T.capOver) { this.capC = null; return; }
+    const n = this.structs.length * 5, F = T.dents, v = F ? F.ver : 0; let C = this.capC;
+    if (!C || C.length < n) C = this.capC = new Float64Array(n * 2).fill(NaN); else if (this.capV !== v || this.capT !== T) C.fill(NaN);
+    this.capV = v; this.capT = T; const S = this.sbb;
+    for (const s of this.sbbL) {
+      const o = s * 5, q = s * 6, x0 = S[q], x1 = S[q + 3], z0 = S[q + 2], z1 = S[q + 5]; if (x0 >= C[o] && x1 <= C[o + 1] && z0 >= C[o + 2] && z1 <= C[o + 3]) continue;
+      const a = C[o] = x0 - 4, b = C[o + 1] = x1 + 4, c = C[o + 2] = z0 - 4, d = C[o + 3] = z1 + 4; let h = T.capOver(a, c, b, d);
+      if (F) for (const k of F.list) { const r = k.r * DENT.reach * 1.2 + 1; if (k.x + r > a && k.x - r < b && k.z + r > c && k.z - r < d) { h = Infinity; break; } }
+      C[o + 4] = h;
+    }
+  }
   collideGround() {
     const T = this.terrain, nf = this.nf, actN = this.actN, nAct = this.nAct;
     const px = this.px, py = this.py, pz = this.pz, vx = this.vx, vy = this.vy, vz = this.vz, nr = this.nr, nmu = this.nmu;
     const top = T.max, tA = T.topAt, nty = this.nty, TY = this.tyres;
     // which vehicles touch the ground this step (for craters: one per landing, from the whole vehicle)
     const GC = T.dents && this.time > (this.noDentT || 0) ? (this._gc || (this._gc = new Map())) : null; if (GC) GC.clear();
+    const C = this.capC && this.capT === T && (!T.dents || T.dents.ver === this.capV) ? this.capC : null, ns = this.ns;
     for (let a = 0; a < nAct; a++) {
       const i = actN[a], f = nf[i]; if (!(f & NF_ALIVE)) continue;
       const r = nr[i], y = py[i];
       if (y - r > top) continue;
-      const x = px[i], z = pz[i]; if (tA && y - r > tA(x, z)) continue; const h = T.h(x, z);
+      const x = px[i], z = pz[i]; if (C) { const o = ns[i] * 5; if (y - r > C[o + 4] && x >= C[o] && x <= C[o + 1] && z >= C[o + 2] && z <= C[o + 3]) continue; }
+      if (tA && y - r > tA(x, z)) continue; const h = T.h(x, z);
       if (y - r >= h) continue;
       const e = .2, gx = (T.h(x + e, z) - T.h(x - e, z)) / (2 * e), gz = (T.h(x, z + e) - T.h(x, z - e)) / (2 * e);
       const il = 1 / Math.sqrt(gx * gx + 1 + gz * gz), Nx = -gx * il, Ny = il, Nz = -gz * il;
@@ -4695,16 +4770,16 @@ class Sim {
     const nN = this.nN, nf = this.nf, ns = this.ns, aw = this.awakeS;
     const px = this.px, py = this.py, pz = this.pz, vx = this.vx, vy = this.vy, vz = this.vz;
     const fx = this.fx, fy = this.fy, fz = this.fz, nm = this.nm, nim = this.nim, g = this.g;
-    this.subN++;
+    this.subN++; this.vlT = (this.vlT || 0) + h;
     if (this.dirtyAct) this.rebuildActive();
-    if (this.subN % 4 === 1) { this.buildPairs(); this.aero(); }
+    if (this.subN % 4 === 1) { this.buildPairs(); if (this.ground) this.capGround(); this.aero(); }
     const actN = this.actN, nAct = this.nAct, gf = this.gfac;
     for (let a = 0; a < nAct; a++) { const i = actN[a]; fx[i] = 0; fy[i] = -nm[i] * g * gf[ns[i]]; fz[i] = 0; }
     if (this.suspWheels.length) this.suspension(h);
     // beams and welds
     const la = this.la, lb = this.lb, lk = this.lk, lc = this.lc, l0 = this.l0, lf = this.lf, ls = this.ls;
     const lbf = this.lbf, lyf = this.lyf, lcf = this.lcf, lpe = this.lpe, lps = this.lps, l00 = this.l00, str = this.str * this.strK;
-    const actL = this.actL, nActL = this.nActL;
+    const actL = this.actL, nActL = this.nActL, inv0 = this.inv;
     for (let al = 0; al < nActL; al++) {
       const l = actL[al], f = lf[l]; if (f & LF_BROKEN) continue;
       const a = la[l], b = lb[l];
@@ -4725,7 +4800,7 @@ class Sim {
       fx[a] += F * nx; fy[a] += F * ny; fz[a] += F * nz; fx[b] -= F * nx; fy[b] -= F * ny; fz[b] -= F * nz;
       ls[l] += (T - ls[l]) * .2;
       if (f & LF_RIGID) { if ((T < 0 ? -T : T) > lbf[l] * str) this.breakLink(l); continue; }
-      if (this.inv && this.invN(a)) continue;   // invincible: no bending either
+      if (inv0 && this.invN(a)) continue;   // invincible: no bending either
       const yf = lyf[l] * str;
       if (T > yf) {
         const dl = (T - yf) / lk[l] * .5; l0[l] += dl; lps[l] += dl / l00[l];
@@ -19435,32 +19510,54 @@ function threats(sim, st, sid) {
 }
 function fizz(sim, p) { sim.spark(p[0], p[1], p[2], 12); for (let k = 0; k < 5; k++) sim.puff(p[0], p[1], p[2], 'fire', rnd(5), rnd(5), rnd(5), 1, .25); smoke(sim, p[0], p[1], p[2], 0, 1, 0, 1, 1.5, GREY); sim.events.push({t: 'fizzle', x: p[0], y: p[1], z: p[2]}); }
 function closeIn(sim, st, b, B, dt) {
-  const G = GUN.ciws, sid = B.sid; B.spin = Math.max(0, (B.spin || 0) - dt * 1.5); B.heat = B.heat || 0; B.gun = false;
+  const G = GUN.ciws, sid = B.sid, was = B.gun; B.spin = Math.max(0, (B.spin || 0) - dt * 1.5); B.heat = B.heat || 0; B.gun = false;
   if (down(sim, B) || (sid === sim.player && !sim.armed) || (B.cfg && B.cfg.m === 4) || !live(sim, sid)) { B.tgtP = null; return; }
   if (B.over) { B.heat -= dt * G.burst / G.cool; if (B.heat <= 0) { B.heat = 0; B.over = false; } }
   sim.basis(b); const c = sim.bc, k = b * 3, o = [c[k], c[k + 1] + .35, c[k + 2]];
   // incoming first: the one that arrives soonest and that fewer of our other guns are on already
   let T = null, bs = 1e9; const L = threats(sim, st, sid);
   for (const X of L) { const s = X.t + .5 * (X.on || 0) + (X.ref === B.last ? -.25 : 0) + dist3(X.p, o) / 2000; if (s < bs) { bs = s; T = X; } }
-  if (T) { T.on = (T.on || 0) + 1; B.last = T.ref; } else {
+  // the player's trigger (G, or the key set for this gun): it shoots where the other guns aim. Incoming missiles still come first
+  const M = !T && sid === sim.player && !(B.cfg && B.cfg.m === 3) && sim.bOn(B, !!sim.aux.fire, sim.armed) ? playerAim(sim, st) : null;
+  if (T) { T.on = (T.on || 0) + 1; B.last = T.ref; } else if (!M) {
     // nothing incoming: aircraft and small craft that belong to an enemy
     if ((B.lookT = (B.lookT || 0) - dt) <= 0) { B.lookT = .3 + Math.random() * .1; B.prey = -1; let bd = G.range; for (const S of Naval.vessels(sim)) { if (S.id === sid || !hostile(sim, sid, S.id)) continue; const Q = track(sim, S.id); if (!Q || Q.sub || !(Q.air || Q.n <= 60) || !sees(sim, sid, S.id, Q.p)) continue; const D = dist3(Q.p, o); if (D < bd) { bd = D; B.prey = S.id; } } }
     if (B.prey >= 0) { const Q = track(sim, B.prey); if (Q && dist3(Q.p, o) < G.range + 20) T = {p: Q.p, v: Q.v, D: dist3(Q.p, o), prey: Q}; }
+  }
+  if (M) {
+    aimTurret(sim, b, B, G, M, dt); if (B.over || !(B.onT || was) || muzzleWet(sim, b)) return;
+    B.spin = Math.min(1, B.spin + dt * 9); if (B.spin < .5) return;
+    const m = burst(sim, st, B, o, dt); if ((B.hitT = (B.hitT || 0) - dt) <= 0) { B.hitT = .1; bite(sim, st, B, m); }
+    return;
   }
   if (!T) { B.ord = null; aimTurret(sim, b, B, G, null, dt * .25); return; }
   const D = dist3(T.p, o), lead = D / 950; aimTurret(sim, b, B, G, {dir: [T.p[0] + T.v[0] * lead - o[0], T.p[1] + T.v[1] * lead - o[1], T.p[2] + T.v[2] * lead - o[2]]}, dt);
   if (!B.onT || !B.bears || B.over || D > G.range || muzzleWet(sim, b)) return;
   B.spin = Math.min(1, B.spin + dt * 9); if (B.spin < .5) return;
-  B.gun = true; B.heat += dt; if (B.heat >= G.burst) { B.over = true; }
-  const a = B.aim, m = [o[0] + a[0] * 1.15, o[1] + a[1] * 1.15, o[2] + a[2] * 1.15];
-  spray(sim, st, B, m, a, dt); if ((B.sayT = (B.sayT || 0) - dt) <= 0) { B.sayT = .5; if (mine(sim, sid)) Naval.send(sim, 'gc', m, {v: a.map(r3)}); }
+  const m = burst(sim, st, B, o, dt);
   if (!T.prey) { const kps = G.kill / T.hp * (1.25 - .75 * D / G.range); if (Math.random() < 1 - Math.exp(-kps * dt)) { T.kill(); L.splice(L.indexOf(T), 1); if (sid === sim.player) st.saves = (st.saves || 0) + 1; } return; }
   // a craft: real hits, ten times a second
   if ((B.hitT = (B.hitT || 0) - dt) <= 0) {
-    B.hitT = .1; if (!st.bounds) { sim.roundBounds(); st.bounds = true; }
-    const d = sim.spreadDir(a, .01), r = cast(sim, m, d, G.range, sid), h = r.hits[0]; if (!h) return;
-    const X = sim.blocks[h.b]; hitmark(sim, {sid}, X); sim.spark(m[0] + d[0] * h.t, m[1] + d[1] * h.t, m[2] + d[2] * h.t, 3); if (!X.ghost) sim.hurt(h.b, G.dps * .1, {by: sid === sim.player ? sim.me : '', k: 'close-in gun', sid});
+    B.hitT = .1; bite(sim, st, B, m);
   }
+}
+// it is firing: heat, tracers, and word to the other players. Gives back where the muzzle is
+function burst(sim, st, B, o, dt) {
+  B.gun = true; B.heat += dt; if (B.heat >= GUN.ciws.burst) B.over = true;
+  const a = B.aim, m = [o[0] + a[0] * 1.15, o[1] + a[1] * 1.15, o[2] + a[2] * 1.15];
+  spray(sim, st, B, m, a, dt); if ((B.sayT = (B.sayT || 0) - dt) <= 0) { B.sayT = .5; if (mine(sim, B.sid)) Naval.send(sim, 'gc', m, {v: a.map(r3)}); }
+  return m;
+}
+// a tenth of a second's worth of hits on whatever the stream meets first: a block, the ground or the water
+function bite(sim, st, B, m) {
+  const G = GUN.ciws, sid = B.sid; if (!st.bounds) { sim.roundBounds(); st.bounds = true; }
+  const d = sim.spreadDir(B.aim, .01), r = cast(sim, m, d, G.range, sid), h = r.hits[0], at = t => [m[0] + d[0] * t, m[1] + d[1] * t, m[2] + d[2] * t], far = h ? h.t : r.end;
+  for (let t = 0; t < far; t += 25) {
+    const L = Math.min(25, far - t), z = at(t + L), f = floorHit(sim, at(t), z, L); if (!f) continue;
+    const q = at(t + f[0]); if (f[1] === 'sea') for (let k = 0; k < 3; k++) sim.puff(q[0], q[1], q[2], 'splash', rnd(1), 4 + Math.random() * 3, rnd(1), .5, .5); else { sim.spark(q[0], q[1] + .1, q[2], 3); smoke(sim, q[0], q[1] + .2, q[2], rnd(1), 1.5, rnd(1), .4, .8, GREY); }
+    return;
+  }
+  if (!h) return; const X = sim.blocks[h.b], q = at(h.t); hitmark(sim, {sid}, X); sim.spark(q[0], q[1], q[2], 3); if (!X.ghost) sim.hurt(h.b, G.dps * .1, {by: sid === sim.player ? sim.me : '', k: 'close-in gun', sid});
 }
 function spray(sim, st, B, m, a, dt) {
   B.trT = (B.trT || 0) - dt;
@@ -19469,7 +19566,7 @@ function spray(sim, st, B, m, a, dt) {
   if (Math.random() < .25) smoke(sim, m[0], m[1], m[2], a[0] * 4, a[1] * 4 + .5, a[2] * 4, .16, .8, GREY);
   if ((B.evT = (B.evT || 0) - dt) <= 0) { B.evT = .12; Naval.emit(sim, 'ciws', m, {sid: B.sid}); }
 }
-Naval.weapon('ciws', {range: GUN.ciws.range, kind: 'gun', key: null, fire() { return false; }});   // it works by itself, see closeIn
+Naval.weapon('ciws', {range: GUN.ciws.range, kind: 'gun', key: null, fire() { return false; }});   // it works by itself and on the fire key, see closeIn
 
 // ---------- missiles ----------
 Naval.asms = sim => state(sim).msl.filter(M => !M.dead);
@@ -19684,10 +19781,12 @@ Naval.on('net', (sim, kind, p, e, from) => {
 
 // ---------- buttons, reload readout, warning ----------
 const own = (s, ks) => { const out = []; for (const k of ks) for (const b of list(s, k)) { const B = s.blocks[b]; if (B.sid === s.player && !B.dead && !B.ghost) out.push(B); } return out; };
-const GK = ['deckgun', 'bigturret', 'broadside'];
-Naval.action({id: 'navguns', key: 'KeyG', cap: 'G', hold: true, share: true, when: s => GK.some(k => Naval.has(s, k)),
-  label: s => Naval.has(s, 'bigturret') ? 'Main guns' : Naval.has(s, 'deckgun') ? 'Deck guns' : 'Broadside',
-  badge(s) { const L = own(s, GK), n = L.filter(B => !(B.cool > 0)).length; return !L.length ? '' : n ? n + '/' + L.length : Math.ceil(Math.min(...L.map(B => B.cool))) + ' s'; }});
+const GK = ['deckgun', 'bigturret', 'broadside', 'ciws'];
+// close-in guns alone need this button only where the engine's own Fire button isn't showing and they have no key of their own
+const ownFire = s => { const f = document.querySelector('.act[data-a="fire"]'); return (!f || f.hidden) && own(s, ['ciws']).some(B => !(B.cfg && B.cfg.m)); };
+Naval.action({id: 'navguns', key: 'KeyG', cap: 'G', hold: true, share: true, when: s => GK.some(k => k !== 'ciws' && Naval.has(s, k)) || ownFire(s),
+  label: s => Naval.has(s, 'bigturret') ? 'Main guns' : Naval.has(s, 'deckgun') ? 'Deck guns' : Naval.has(s, 'broadside') ? 'Broadside' : 'Close-in guns',
+  badge(s) { const L = own(s, GK), wait = B => B.t === 'ciws' ? (B.over ? B.heat * GUN.ciws.cool / GUN.ciws.burst : 0) : B.cool || 0, n = L.filter(B => !(wait(B) > 0)).length; return !L.length ? '' : n ? n + '/' + L.length : Math.ceil(Math.min(...L.map(wait))) + ' s'; }});
 Naval.action({id: 'navmsl', key: 'KeyY', cap: 'Y', hold: true, share: true, when: s => CELLS.some(k => Naval.has(s, k)), label: 'Missiles',
   badge(s) { const L = own(s, CELLS), n = L.reduce((a, B) => a + (B.ammo || 0), 0); return !L.length ? '' : n || Math.ceil(Math.min(...L.map(B => MIS[B.t].load - B.load))) + ' s'; }});
 // the engine only offers its target map to mortars and seekers; ship guns and missiles use it too
@@ -19749,7 +19848,7 @@ Naval.on('view', (view, sim, dt) => {
   let n = 0; for (const Q of st.cols) { const T = 1.1 + Q.s * .75, u = Q.t / T, h = Q.s * 5.6 * Math.pow(Math.sin(Math.PI * Math.min(1, Math.pow(u, .62))), .8), w = Q.s * (.75 + u * 1.5) * Math.min(1, (1 - u) * 3); _m.makeRotationY(Q.r); _m.scale(_X.set(w, Math.max(.01, h), w)); _m.setPosition(Q.x, Q.y - .2, Q.z); V.col.setMatrixAt(n++, _m); }
   for (const [k, c] of [['mis', m], ['flame', m], ['glow', g], ['ball', b], ['col', n]]) { V[k].count = c; V[k].instanceMatrix.needsUpdate = true; if (V[k].instanceColor) V[k].instanceColor.needsUpdate = true; }
   // no lock and no map target: a ring on the water shows where the guns are ranged, green once they point there
-  const F = st.free && sim.armed && (Naval.has(sim, 'deckgun') || Naval.has(sim, 'bigturret')) ? st.free : null; V.mark.visible = !!F;
+  const F = st.free && sim.armed && (Naval.has(sim, 'deckgun') || Naval.has(sim, 'bigturret') || Naval.has(sim, 'ciws') && sim.aux.fire) ? st.free : null; V.mark.visible = !!F;
   if (F) { const s = Math.max(2.2, Math.hypot(F[0] - C.x, F[2] - C.z) * .014); V.mark.position.set(F[0], F[1] + .4, F[2]); V.mark.scale.set(s, 1, s); V.mark.rotation.y = 0; const on = own(sim, ['deckgun', 'bigturret']).some(B => B.onT && B.bears); V.mm.color.setHex(on ? 0x6fe39a : 0xffb02e); }
 });
 
@@ -19864,7 +19963,7 @@ Naval.models.sam = (o, B, {M, G, mk, cylX, body, turret}) => {
 Object.assign(BT.deckgun, {d: '100 mm quick-firing gun that aims itself at what you lock, out to 1.6 km. High-explosive shells, one every 1.5 s. Hold G.'});
 Object.assign(BT.bigturret, {d: 'Three heavy guns in one armoured turret: 2.5 km, 9 s to reload, slow to turn. The broadside shoves the whole ship sideways, so put it on something big. G.'});
 Object.assign(BT.broadside, {d: 'Muzzle-loading 24-pounder: a cloud of smoke and a round shot that goes through both sides. They fire one after another down the side you\'re looking at. 5 s to reload. G.'});
-Object.assign(BT.ciws, {d: 'Works by itself: shreds missiles, rockets, bombs and enemy aircraft within 350 m. It overheats after 5 s of firing.'});
+Object.assign(BT.ciws, {d: 'Works by itself: shreds missiles, rockets, bombs and enemy aircraft within 350 m. Hold G to fire it yourself where you look. It overheats after 5 s of firing.'});
 Object.assign(BT.asm, {d: 'Two missiles that skim 3 m over the waves for up to 3 km. Hold Y. Needs a radar contact, a lock or a spot on the target map.'});
 Object.assign(BT.vls, {d: 'Four missiles straight up out of the deck, or out of a submarine down to 30 m. Hold Y. Hits ships, aircraft and land.'});
 Object.assign(BT.sam, {d: 'Four fast missiles that only go for things in the air, up to 1.8 km away. Hold Y.'});
@@ -22491,7 +22590,7 @@ Naval.ocean = {drybox: DRYBOX, splash, column, patch, ring, oil, bit, kinds: K, 
 const Snd = {ok: false, last: {}, t: 0, gull: 6, creak: 8, slapT: 0};
 function sndInit(X) {
   const c = X.ctx; Snd.ok = true; Snd.c = c;
-  Snd.lp = c.createBiquadFilter(); Snd.lp.type = 'lowpass'; Snd.lp.frequency.value = 20000; Snd.lp.Q.value = .5; Snd.air = c.createGain(); Snd.wet = c.createGain(); Snd.wet.gain.value = .55;
+  Snd.lp = c.createBiquadFilter(); Snd.lp.type = 'lowpass'; Snd.lp.frequency.value = 20000; Snd.lp.Q.value = .5; Snd.air = c.createGain(); Snd.wet = c.createGain(); Snd.wet.gain.value = .55 * (Naval.wetVol === undefined ? 1 : Naval.wetVol); Naval.soundWet = Snd.wet;
   const cp = c.createDynamicsCompressor(); try { X.master.disconnect(); } catch (e) {} X.master.connect(Snd.lp); Snd.lp.connect(Snd.air); Naval.soundIn = Snd.lp; Snd.air.connect(cp); Snd.wet.connect(cp); cp.connect(c.destination);
   // a long dark tail for sounds under water: a few seconds of fading noise
   const n = c.sampleRate * 2.6 | 0, ir = c.createBuffer(2, n, c.sampleRate); for (let k = 0; k < 2; k++) { const d = ir.getChannelData(k); let y = 0; for (let i = 0; i < n; i++) { const t = i / n; y += (Math.random() * 2 - 1 - y) * (.5 - .4 * t); d[i] = y * Math.pow(1 - t, 3.2); } }
@@ -24105,6 +24204,7 @@ Naval.models.hatch = (o, B, kit) => {
     document.querySelectorAll('#sWind .btn').forEach(x => x.classList.toggle('on', +x.dataset.w === app.wind));
     document.querySelectorAll('#sInv .btn').forEach(x => x.classList.toggle('on', +x.dataset.v === app.inv));
     $('sSound').classList.toggle('on', app.sound); $('sSound').textContent = app.sound ? 'Sound on' : 'Sound off';
+    { const m = $('bMute'), t = app.sound ? 'Mute' : 'Turn the sound on'; m.classList.toggle('off', !app.sound); m.title = t + ' (M while driving)'; m.setAttribute('aria-label', t); m.setAttribute('aria-pressed', String(!app.sound)); }
     $('bPause').classList.toggle('on', app.paused); $('paused').hidden = !app.paused || app.mode !== 'run';
     document.querySelectorAll('#sGrav .btn').forEach(x => x.classList.toggle('on', x.dataset.grav === app.grav));
     document.querySelectorAll('#sAir .btn').forEach(x => x.classList.toggle('on', x.dataset.air === app.air));
@@ -24795,6 +24895,7 @@ Naval.models.hatch = (o, B, kit) => {
       if (c === 'KeyM') { app.mirror = !app.mirror; syncUI(); }
       return;
     }
+    if (c === 'KeyM' && !(e && (e.ctrlKey || e.metaKey))) { $('sSound').click(); toast(app.sound ? 'Sound on' : 'Muted. M turns it back on'); return; }
     if (c === 'KeyZ' && !(e && (e.ctrlKey || e.metaKey))) { toggleReplay(); return; }
     if (c === 'Backquote') { TMap.toggle(); return; }
     if (c === 'Escape' && Replay.on) { Replay.stop(); return; }
@@ -24861,6 +24962,7 @@ Naval.models.hatch = (o, B, kit) => {
     $('bPause').onclick = () => { if (app.mode !== 'run') return; app.paused = !app.paused; syncUI(); };
     $('sInv').onclick = e => { const v = e.target.dataset.v; if (v === undefined) return; app.inv = +v; if (app.sim) app.sim.inv = app.inv; try { localStorage.setItem('wreckworks3d.inv', v); } catch (er) {} toast(['Invincible off', 'Your vehicle is invincible', 'Everything is invincible'][app.inv]); syncUI(); };
     $('sWind').onclick = e => { const w = e.target.dataset.w; if (w === undefined) return; app.wind = +w; if (app.sim) app.sim.windMode = app.wind; syncUI(); };
+    $('bMute').onclick = () => { $('sSound').click(); $('bMute').blur(); };
     $('sSound').onclick = () => { app.sound = !app.sound; Sound.mute(app.sound); try { localStorage.setItem('wreckworks3d.sound', app.sound ? '1' : '0'); } catch (e) {} syncUI(); };
     $('tGarage').onclick = () => { const g = $('garage'); g.hidden = !g.hidden; $('sheet').hidden = true; if (!g.hidden) { renderGarage(); if (engSetOpen()) closeEngSet(); } };
     $('tEngSet').onclick = () => { if (engSetOpen()) closeEngSet(); else { selEnd(); openEngSet(); } };
@@ -26259,7 +26361,7 @@ Naval.models.hatch = (o, B, kit) => {
   const vkeys = {};   // keys held on the on-screen buttons
   const CfgUI = (() => {
     let key = null, capture = null, touched = false, pendM = 0;   // pendM: the key mode picked before its key
-    const BUILT_IN = {KeyW: 'drive / pitch', KeyS: 'drive / pitch', KeyA: 'steer / roll', KeyD: 'steer / roll', KeyQ: 'yaw', KeyE: 'yaw', Space: 'brake', ShiftLeft: 'throttle up', ControlLeft: 'throttle down', KeyR: 'throttle up', KeyF: 'get out', KeyG: 'fire', KeyY: 'missiles', KeyB: 'separators', KeyX: 'TNT', KeyC: 'camera', KeyH: 'flip', KeyP: 'pause', KeyT: 'trim', KeyZ: 'replay', KeyV: 'stress view', KeyO: 'gear', KeyU: 'hook', KeyJ: 'turntables', KeyL: 'turntables', KeyI: 'hinges', KeyK: 'hinges', KeyN: 'reel', KeyM: 'reel', Digit1: 'pistons', Digit2: 'magnet', Digit3: 'parachute', Digit4: 'hover', Digit0: 'flaps', Enter: 'chat', Tab: 'build/run'};
+    const BUILT_IN = {KeyW: 'drive / pitch', KeyS: 'drive / pitch', KeyA: 'steer / roll', KeyD: 'steer / roll', KeyQ: 'yaw', KeyE: 'yaw', Space: 'brake', ShiftLeft: 'throttle up', ControlLeft: 'throttle down', KeyR: 'throttle up', KeyF: 'get out', KeyG: 'fire', KeyY: 'missiles', KeyB: 'separators', KeyX: 'TNT', KeyC: 'camera', KeyH: 'flip', KeyP: 'pause', KeyM: 'mute', KeyT: 'trim', KeyZ: 'replay', KeyV: 'stress view', KeyO: 'gear', KeyU: 'hook', KeyJ: 'turntables', KeyL: 'turntables', KeyI: 'hinges', KeyK: 'hinges', KeyN: 'reel', KeyM: 'reel', Digit1: 'pistons', Digit2: 'magnet', Digit3: 'parachute', Digit4: 'hover', Digit0: 'flaps', Enter: 'chat', Tab: 'build/run'};
     // what kind of settings a part has
     function kind(c) {
       const b = BT[c.t];
@@ -26661,7 +26763,7 @@ css.textContent = `
 #upMore { position: absolute; right: 8px; top: 48px; z-index: 12; display: grid; gap: 4px; padding: 6px; border-radius: 6px; background: var(--panel); border: 1px solid var(--line); } #upMore button { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border: 0; border-radius: 4px; background: var(--panel2); font-size: 15px; text-align: left; } #upMore svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 #bMore { display: none; }
 @media (max-width: 760px) { #bMore { display: grid; } #bPhoto, #bHelp, #bReset { display: none; } }
-@media (max-width: 430px) { .brand i { display: none; } #top { gap: 5px; padding-left: 8px; padding-right: 8px; } .seg button { padding: 7px 9px; } }
+@media (max-width: 430px) { .brand i { display: none; } #top .ic { width: 30px; } #top { gap: 5px; padding-left: 8px; padding-right: 8px; } .seg button { padding: 7px 9px; } }
 .upgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }
 .upcard { position: relative; text-align: left; border: 1px solid var(--line); border-radius: 6px; padding: 54px 10px 9px; min-height: 104px; overflow: hidden; background: var(--panel2); display: flex; flex-direction: column; gap: 3px; }
 .upcard::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 48px; background: var(--art); }
@@ -26880,9 +26982,11 @@ addEventListener('keydown', e => {
   vw.after(fw);
   let vol = +ld('wreckworks3d.vol', 1); if (!(vol >= 0 && vol <= 1.5)) vol = 1;
   const S = W.Sound, BASE = .55;
-  const apply = () => { $('upVol').value = vol; $('upVolV').textContent = Math.round(vol * 100) + '%'; if (S.master && app.sound) S.master.gain.setTargetAtTime(BASE * vol, S.ctx.currentTime, .03); };
+  // sounds under water don't go through the master volume: they get the same volume and mute here
+  const wet = () => { Naval.wetVol = app.sound ? vol : 0; if (Naval.soundWet && S.ctx) Naval.soundWet.gain.setTargetAtTime(BASE * Naval.wetVol, S.ctx.currentTime, .04); };
+  const apply = () => { wet(); $('upVol').value = vol; $('upVolV').textContent = Math.round(vol * 100) + '%'; if (S.master && app.sound) S.master.gain.setTargetAtTime(BASE * vol, S.ctx.currentTime, .03); };
   // Sound makes its master gain on the first tap; set ours once it exists, and again whenever sound is switched back on
-  S.mute = on => { S.on = on; if (on) S.init(); if (S.master) S.master.gain.setTargetAtTime(on ? BASE * vol : 0, S.ctx.currentTime, .05); };
+  S.mute = on => { S.on = on; wet(); if (on) S.init(); if (S.master) S.master.gain.setTargetAtTime(on ? BASE * vol : 0, S.ctx.currentTime, .05); };
   const init = S.init.bind(S); S.init = () => { const had = !!S.ctx; init(); if (!had && S.master) S.master.gain.value = BASE * vol; };
   $('upVol').addEventListener('input', e => { vol = +e.target.value; sv('wreckworks3d.vol', vol); apply(); if (vol > 0 && !app.sound) sb.click(); });
   apply();
@@ -28981,6 +29085,15 @@ function top(x, z) {
   if (!sSt || !(x > -8000 && x < 8000 && z > -8000 && z < 8000)) return -1e9; const c = ((x + 8000) / SC | 0) * SN + ((z + 8000) / SC | 0); let t = -1e9; for (let i = sSt[c], e = sSt[c + 1]; i < e; i++) { const y = solidTop(solids[sAr[i]], x, z); if (y > t) t = y; } return t;
 }
 { const h0 = G.terrain.h, ens = G.ensure, h = (x, z) => { const a = h0(x, z); if (!sSt) { if (sBusy) return a; buildSolids(); } const b = top(x, z); return b > a ? b : a; }; G.terrain.h = h; G.h = h; G.ensure = () => { const r = ens(); if (!sSt) buildSolids(); return r; }; }
+
+// nothing in this box is higher than this (Infinity where there are buildings or solid scenery: ask h there). The physics asks for
+// a vehicle's surroundings now and then, and leaves out the points that are above it
+G.terrain.capOver = (x0, z0, x1, z1) => {
+  if (!sSt || !(x0 > -7900 && z0 > -7900 && x1 < 7900 && z1 < 7900) || (x1 - x0) * (z1 - z0) > 9000 || G.buildingsIn(x0 - 2, z0 - 2, x1 + 2, z1 + 2).length) return Infinity;
+  for (let a = Math.floor((x0 + 8000) / SC); a <= Math.floor((x1 + 8000) / SC); a++) for (let b = Math.floor((z0 + 8000) / SC); b <= Math.floor((z1 + 8000) / SC); b++) if (sSt[a * SN + b] !== sSt[a * SN + b + 1]) return Infinity;
+  let m = -1e9; for (let i = Math.floor(x0), e = Math.floor(x1) + 1; i <= e; i++) for (let j = Math.floor(z0), f = Math.floor(z1) + 1; j <= f; j++) { const y = G.hGround(i, j); if (y > m) m = y; }
+  return m + .001;
+};
 
 // ---------- the ground's colour ----------
 WorldTerrain.tint = (x, z, h, slope, surf, c) => { const w = half(x, z); for (const R of regions) if (R.ground && R.id === w) R.ground(x, z, h, slope, surf, c); };

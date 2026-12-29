@@ -89,6 +89,15 @@ function top(x, z) {
 }
 { const h0 = G.terrain.h, ens = G.ensure, h = (x, z) => { const a = h0(x, z); if (!sSt) { if (sBusy) return a; buildSolids(); } const b = top(x, z); return b > a ? b : a; }; G.terrain.h = h; G.h = h; G.ensure = () => { const r = ens(); if (!sSt) buildSolids(); return r; }; }
 
+// nothing in this box is higher than this (Infinity where there are buildings or solid scenery: ask h there). The physics asks for
+// a vehicle's surroundings now and then, and leaves out the points that are above it
+G.terrain.capOver = (x0, z0, x1, z1) => {
+  if (!sSt || !(x0 > -7900 && z0 > -7900 && x1 < 7900 && z1 < 7900) || (x1 - x0) * (z1 - z0) > 9000 || G.buildingsIn(x0 - 2, z0 - 2, x1 + 2, z1 + 2).length) return Infinity;
+  for (let a = Math.floor((x0 + 8000) / SC); a <= Math.floor((x1 + 8000) / SC); a++) for (let b = Math.floor((z0 + 8000) / SC); b <= Math.floor((z1 + 8000) / SC); b++) if (sSt[a * SN + b] !== sSt[a * SN + b + 1]) return Infinity;
+  let m = -1e9; for (let i = Math.floor(x0), e = Math.floor(x1) + 1; i <= e; i++) for (let j = Math.floor(z0), f = Math.floor(z1) + 1; j <= f; j++) { const y = G.hGround(i, j); if (y > m) m = y; }
+  return m + .001;
+};
+
 // ---------- the ground's colour ----------
 WorldTerrain.tint = (x, z, h, slope, surf, c) => { const w = half(x, z); for (const R of regions) if (R.ground && R.id === w) R.ground(x, z, h, slope, surf, c); };
 

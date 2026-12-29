@@ -734,7 +734,7 @@ Naval.ocean = {drybox: DRYBOX, splash, column, patch, ring, oil, bit, kinds: K, 
 const Snd = {ok: false, last: {}, t: 0, gull: 6, creak: 8, slapT: 0};
 function sndInit(X) {
   const c = X.ctx; Snd.ok = true; Snd.c = c;
-  Snd.lp = c.createBiquadFilter(); Snd.lp.type = 'lowpass'; Snd.lp.frequency.value = 20000; Snd.lp.Q.value = .5; Snd.air = c.createGain(); Snd.wet = c.createGain(); Snd.wet.gain.value = .55;
+  Snd.lp = c.createBiquadFilter(); Snd.lp.type = 'lowpass'; Snd.lp.frequency.value = 20000; Snd.lp.Q.value = .5; Snd.air = c.createGain(); Snd.wet = c.createGain(); Snd.wet.gain.value = .55 * (Naval.wetVol === undefined ? 1 : Naval.wetVol); Naval.soundWet = Snd.wet;
   const cp = c.createDynamicsCompressor(); try { X.master.disconnect(); } catch (e) {} X.master.connect(Snd.lp); Snd.lp.connect(Snd.air); Naval.soundIn = Snd.lp; Snd.air.connect(cp); Snd.wet.connect(cp); cp.connect(c.destination);
   // a long dark tail for sounds under water: a few seconds of fading noise
   const n = c.sampleRate * 2.6 | 0, ir = c.createBuffer(2, n, c.sampleRate); for (let k = 0; k < 2; k++) { const d = ir.getChannelData(k); let y = 0; for (let i = 0; i < n; i++) { const t = i / n; y += (Math.random() * 2 - 1 - y) * (.5 - .4 * t); d[i] = y * Math.pow(1 - t, 3.2); } }

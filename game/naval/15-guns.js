@@ -307,32 +307,54 @@ function threats(sim, st, sid) {
 }
 function fizz(sim, p) { sim.spark(p[0], p[1], p[2], 12); for (let k = 0; k < 5; k++) sim.puff(p[0], p[1], p[2], 'fire', rnd(5), rnd(5), rnd(5), 1, .25); smoke(sim, p[0], p[1], p[2], 0, 1, 0, 1, 1.5, GREY); sim.events.push({t: 'fizzle', x: p[0], y: p[1], z: p[2]}); }
 function closeIn(sim, st, b, B, dt) {
-  const G = GUN.ciws, sid = B.sid; B.spin = Math.max(0, (B.spin || 0) - dt * 1.5); B.heat = B.heat || 0; B.gun = false;
+  const G = GUN.ciws, sid = B.sid, was = B.gun; B.spin = Math.max(0, (B.spin || 0) - dt * 1.5); B.heat = B.heat || 0; B.gun = false;
   if (down(sim, B) || (sid === sim.player && !sim.armed) || (B.cfg && B.cfg.m === 4) || !live(sim, sid)) { B.tgtP = null; return; }
   if (B.over) { B.heat -= dt * G.burst / G.cool; if (B.heat <= 0) { B.heat = 0; B.over = false; } }
   sim.basis(b); const c = sim.bc, k = b * 3, o = [c[k], c[k + 1] + .35, c[k + 2]];
   // incoming first: the one that arrives soonest and that fewer of our other guns are on already
   let T = null, bs = 1e9; const L = threats(sim, st, sid);
   for (const X of L) { const s = X.t + .5 * (X.on || 0) + (X.ref === B.last ? -.25 : 0) + dist3(X.p, o) / 2000; if (s < bs) { bs = s; T = X; } }
-  if (T) { T.on = (T.on || 0) + 1; B.last = T.ref; } else {
+  // the player's trigger (G, or the key set for this gun): it shoots where the other guns aim. Incoming missiles still come first
+  const M = !T && sid === sim.player && !(B.cfg && B.cfg.m === 3) && sim.bOn(B, !!sim.aux.fire, sim.armed) ? playerAim(sim, st) : null;
+  if (T) { T.on = (T.on || 0) + 1; B.last = T.ref; } else if (!M) {
     // nothing incoming: aircraft and small craft that belong to an enemy
     if ((B.lookT = (B.lookT || 0) - dt) <= 0) { B.lookT = .3 + Math.random() * .1; B.prey = -1; let bd = G.range; for (const S of Naval.vessels(sim)) { if (S.id === sid || !hostile(sim, sid, S.id)) continue; const Q = track(sim, S.id); if (!Q || Q.sub || !(Q.air || Q.n <= 60) || !sees(sim, sid, S.id, Q.p)) continue; const D = dist3(Q.p, o); if (D < bd) { bd = D; B.prey = S.id; } } }
     if (B.prey >= 0) { const Q = track(sim, B.prey); if (Q && dist3(Q.p, o) < G.range + 20) T = {p: Q.p, v: Q.v, D: dist3(Q.p, o), prey: Q}; }
+  }
+  if (M) {
+    aimTurret(sim, b, B, G, M, dt); if (B.over || !(B.onT || was) || muzzleWet(sim, b)) return;
+    B.spin = Math.min(1, B.spin + dt * 9); if (B.spin < .5) return;
+    const m = burst(sim, st, B, o, dt); if ((B.hitT = (B.hitT || 0) - dt) <= 0) { B.hitT = .1; bite(sim, st, B, m); }
+    return;
   }
   if (!T) { B.ord = null; aimTurret(sim, b, B, G, null, dt * .25); return; }
   const D = dist3(T.p, o), lead = D / 950; aimTurret(sim, b, B, G, {dir: [T.p[0] + T.v[0] * lead - o[0], T.p[1] + T.v[1] * lead - o[1], T.p[2] + T.v[2] * lead - o[2]]}, dt);
   if (!B.onT || !B.bears || B.over || D > G.range || muzzleWet(sim, b)) return;
   B.spin = Math.min(1, B.spin + dt * 9); if (B.spin < .5) return;
-  B.gun = true; B.heat += dt; if (B.heat >= G.burst) { B.over = true; }
-  const a = B.aim, m = [o[0] + a[0] * 1.15, o[1] + a[1] * 1.15, o[2] + a[2] * 1.15];
-  spray(sim, st, B, m, a, dt); if ((B.sayT = (B.sayT || 0) - dt) <= 0) { B.sayT = .5; if (mine(sim, sid)) Naval.send(sim, 'gc', m, {v: a.map(r3)}); }
+  const m = burst(sim, st, B, o, dt);
   if (!T.prey) { const kps = G.kill / T.hp * (1.25 - .75 * D / G.range); if (Math.random() < 1 - Math.exp(-kps * dt)) { T.kill(); L.splice(L.indexOf(T), 1); if (sid === sim.player) st.saves = (st.saves || 0) + 1; } return; }
   // a craft: real hits, ten times a second
   if ((B.hitT = (B.hitT || 0) - dt) <= 0) {
-    B.hitT = .1; if (!st.bounds) { sim.roundBounds(); st.bounds = true; }
-    const d = sim.spreadDir(a, .01), r = cast(sim, m, d, G.range, sid), h = r.hits[0]; if (!h) return;
-    const X = sim.blocks[h.b]; hitmark(sim, {sid}, X); sim.spark(m[0] + d[0] * h.t, m[1] + d[1] * h.t, m[2] + d[2] * h.t, 3); if (!X.ghost) sim.hurt(h.b, G.dps * .1, {by: sid === sim.player ? sim.me : '', k: 'close-in gun', sid});
+    B.hitT = .1; bite(sim, st, B, m);
   }
+}
+// it is firing: heat, tracers, and word to the other players. Gives back where the muzzle is
+function burst(sim, st, B, o, dt) {
+  B.gun = true; B.heat += dt; if (B.heat >= GUN.ciws.burst) B.over = true;
+  const a = B.aim, m = [o[0] + a[0] * 1.15, o[1] + a[1] * 1.15, o[2] + a[2] * 1.15];
+  spray(sim, st, B, m, a, dt); if ((B.sayT = (B.sayT || 0) - dt) <= 0) { B.sayT = .5; if (mine(sim, B.sid)) Naval.send(sim, 'gc', m, {v: a.map(r3)}); }
+  return m;
+}
+// a tenth of a second's worth of hits on whatever the stream meets first: a block, the ground or the water
+function bite(sim, st, B, m) {
+  const G = GUN.ciws, sid = B.sid; if (!st.bounds) { sim.roundBounds(); st.bounds = true; }
+  const d = sim.spreadDir(B.aim, .01), r = cast(sim, m, d, G.range, sid), h = r.hits[0], at = t => [m[0] + d[0] * t, m[1] + d[1] * t, m[2] + d[2] * t], far = h ? h.t : r.end;
+  for (let t = 0; t < far; t += 25) {
+    const L = Math.min(25, far - t), z = at(t + L), f = floorHit(sim, at(t), z, L); if (!f) continue;
+    const q = at(t + f[0]); if (f[1] === 'sea') for (let k = 0; k < 3; k++) sim.puff(q[0], q[1], q[2], 'splash', rnd(1), 4 + Math.random() * 3, rnd(1), .5, .5); else { sim.spark(q[0], q[1] + .1, q[2], 3); smoke(sim, q[0], q[1] + .2, q[2], rnd(1), 1.5, rnd(1), .4, .8, GREY); }
+    return;
+  }
+  if (!h) return; const X = sim.blocks[h.b], q = at(h.t); hitmark(sim, {sid}, X); sim.spark(q[0], q[1], q[2], 3); if (!X.ghost) sim.hurt(h.b, G.dps * .1, {by: sid === sim.player ? sim.me : '', k: 'close-in gun', sid});
 }
 function spray(sim, st, B, m, a, dt) {
   B.trT = (B.trT || 0) - dt;
@@ -341,7 +363,7 @@ function spray(sim, st, B, m, a, dt) {
   if (Math.random() < .25) smoke(sim, m[0], m[1], m[2], a[0] * 4, a[1] * 4 + .5, a[2] * 4, .16, .8, GREY);
   if ((B.evT = (B.evT || 0) - dt) <= 0) { B.evT = .12; Naval.emit(sim, 'ciws', m, {sid: B.sid}); }
 }
-Naval.weapon('ciws', {range: GUN.ciws.range, kind: 'gun', key: null, fire() { return false; }});   // it works by itself, see closeIn
+Naval.weapon('ciws', {range: GUN.ciws.range, kind: 'gun', key: null, fire() { return false; }});   // it works by itself and on the fire key, see closeIn
 
 // ---------- missiles ----------
 Naval.asms = sim => state(sim).msl.filter(M => !M.dead);
@@ -556,10 +578,12 @@ Naval.on('net', (sim, kind, p, e, from) => {
 
 // ---------- buttons, reload readout, warning ----------
 const own = (s, ks) => { const out = []; for (const k of ks) for (const b of list(s, k)) { const B = s.blocks[b]; if (B.sid === s.player && !B.dead && !B.ghost) out.push(B); } return out; };
-const GK = ['deckgun', 'bigturret', 'broadside'];
-Naval.action({id: 'navguns', key: 'KeyG', cap: 'G', hold: true, share: true, when: s => GK.some(k => Naval.has(s, k)),
-  label: s => Naval.has(s, 'bigturret') ? 'Main guns' : Naval.has(s, 'deckgun') ? 'Deck guns' : 'Broadside',
-  badge(s) { const L = own(s, GK), n = L.filter(B => !(B.cool > 0)).length; return !L.length ? '' : n ? n + '/' + L.length : Math.ceil(Math.min(...L.map(B => B.cool))) + ' s'; }});
+const GK = ['deckgun', 'bigturret', 'broadside', 'ciws'];
+// close-in guns alone need this button only where the engine's own Fire button isn't showing and they have no key of their own
+const ownFire = s => { const f = document.querySelector('.act[data-a="fire"]'); return (!f || f.hidden) && own(s, ['ciws']).some(B => !(B.cfg && B.cfg.m)); };
+Naval.action({id: 'navguns', key: 'KeyG', cap: 'G', hold: true, share: true, when: s => GK.some(k => k !== 'ciws' && Naval.has(s, k)) || ownFire(s),
+  label: s => Naval.has(s, 'bigturret') ? 'Main guns' : Naval.has(s, 'deckgun') ? 'Deck guns' : Naval.has(s, 'broadside') ? 'Broadside' : 'Close-in guns',
+  badge(s) { const L = own(s, GK), wait = B => B.t === 'ciws' ? (B.over ? B.heat * GUN.ciws.cool / GUN.ciws.burst : 0) : B.cool || 0, n = L.filter(B => !(wait(B) > 0)).length; return !L.length ? '' : n ? n + '/' + L.length : Math.ceil(Math.min(...L.map(wait))) + ' s'; }});
 Naval.action({id: 'navmsl', key: 'KeyY', cap: 'Y', hold: true, share: true, when: s => CELLS.some(k => Naval.has(s, k)), label: 'Missiles',
   badge(s) { const L = own(s, CELLS), n = L.reduce((a, B) => a + (B.ammo || 0), 0); return !L.length ? '' : n || Math.ceil(Math.min(...L.map(B => MIS[B.t].load - B.load))) + ' s'; }});
 // the engine only offers its target map to mortars and seekers; ship guns and missiles use it too
@@ -621,7 +645,7 @@ Naval.on('view', (view, sim, dt) => {
   let n = 0; for (const Q of st.cols) { const T = 1.1 + Q.s * .75, u = Q.t / T, h = Q.s * 5.6 * Math.pow(Math.sin(Math.PI * Math.min(1, Math.pow(u, .62))), .8), w = Q.s * (.75 + u * 1.5) * Math.min(1, (1 - u) * 3); _m.makeRotationY(Q.r); _m.scale(_X.set(w, Math.max(.01, h), w)); _m.setPosition(Q.x, Q.y - .2, Q.z); V.col.setMatrixAt(n++, _m); }
   for (const [k, c] of [['mis', m], ['flame', m], ['glow', g], ['ball', b], ['col', n]]) { V[k].count = c; V[k].instanceMatrix.needsUpdate = true; if (V[k].instanceColor) V[k].instanceColor.needsUpdate = true; }
   // no lock and no map target: a ring on the water shows where the guns are ranged, green once they point there
-  const F = st.free && sim.armed && (Naval.has(sim, 'deckgun') || Naval.has(sim, 'bigturret')) ? st.free : null; V.mark.visible = !!F;
+  const F = st.free && sim.armed && (Naval.has(sim, 'deckgun') || Naval.has(sim, 'bigturret') || Naval.has(sim, 'ciws') && sim.aux.fire) ? st.free : null; V.mark.visible = !!F;
   if (F) { const s = Math.max(2.2, Math.hypot(F[0] - C.x, F[2] - C.z) * .014); V.mark.position.set(F[0], F[1] + .4, F[2]); V.mark.scale.set(s, 1, s); V.mark.rotation.y = 0; const on = own(sim, ['deckgun', 'bigturret']).some(B => B.onT && B.bears); V.mm.color.setHex(on ? 0x6fe39a : 0xffb02e); }
 });
 
@@ -736,7 +760,7 @@ Naval.models.sam = (o, B, {M, G, mk, cylX, body, turret}) => {
 Object.assign(BT.deckgun, {d: '100 mm quick-firing gun that aims itself at what you lock, out to 1.6 km. High-explosive shells, one every 1.5 s. Hold G.'});
 Object.assign(BT.bigturret, {d: 'Three heavy guns in one armoured turret: 2.5 km, 9 s to reload, slow to turn. The broadside shoves the whole ship sideways, so put it on something big. G.'});
 Object.assign(BT.broadside, {d: 'Muzzle-loading 24-pounder: a cloud of smoke and a round shot that goes through both sides. They fire one after another down the side you\'re looking at. 5 s to reload. G.'});
-Object.assign(BT.ciws, {d: 'Works by itself: shreds missiles, rockets, bombs and enemy aircraft within 350 m. It overheats after 5 s of firing.'});
+Object.assign(BT.ciws, {d: 'Works by itself: shreds missiles, rockets, bombs and enemy aircraft within 350 m. Hold G to fire it yourself where you look. It overheats after 5 s of firing.'});
 Object.assign(BT.asm, {d: 'Two missiles that skim 3 m over the waves for up to 3 km. Hold Y. Needs a radar contact, a lock or a spot on the target map.'});
 Object.assign(BT.vls, {d: 'Four missiles straight up out of the deck, or out of a submarine down to 30 m. Hold Y. Hits ships, aircraft and land.'});
 Object.assign(BT.sam, {d: 'Four fast missiles that only go for things in the air, up to 1.8 km away. Hold Y.'});
