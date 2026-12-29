@@ -24638,9 +24638,18 @@ Naval.models.hatch = (o, B, kit) => {
   cv.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && !ptrs.size) ghost.visible = false; });
   cv.addEventListener('contextmenu', e => e.preventDefault());
   cv.addEventListener('wheel', e => { e.preventDefault(); cam.dist = Math.max(4, Math.min(160, cam.dist * Math.pow(1.0012, e.deltaY))); }, {passive: false});
+  // rows that run sideways (parts, categories, paints, the run bar...): an ordinary mouse wheel only turns up and down, so move them with it
+  document.addEventListener('wheel', e => {
+    if (e.ctrlKey || e.shiftKey || !e.deltaY || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
+    for (let o = e.target; o && o.nodeType === 1 && o !== document.body; o = o.parentElement) {
+      const c = getComputedStyle(o), can = v => v === 'auto' || v === 'scroll';
+      if (can(c.overflowY) && o.scrollHeight > o.clientHeight + 1 && !o.matches('.scroll, .cats, .runbar, #paints, #welds')) return;   // a list that scrolls down the usual way
+      if (can(c.overflowX) && o.scrollWidth > o.clientWidth + 1) { o.scrollLeft += e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? o.clientWidth : 1); e.preventDefault(); return; }
+    }
+  }, {passive: false});
   function panCam(dx, dy) {
     const k = cam.dist * .0016, sy = Math.sin(cam.yaw), cy = Math.cos(cam.yaw);
-    cam.tx += (sy * dx) * k - cy * Math.sin(cam.pitch) * dy * k; cam.tz += (-cy * dx) * k - sy * Math.sin(cam.pitch) * dy * k;
+    cam.tx -= (sy * dx) * k + cy * Math.sin(cam.pitch) * dy * k; cam.tz += (cy * dx) * k - sy * Math.sin(cam.pitch) * dy * k;   // the scene follows the mouse, sideways as well as up and down
     cam.ty = Math.max(0, cam.ty + Math.cos(cam.pitch) * dy * k);
     if (app.mode === 'run' && app.chase) { app.chase = false; syncUI(); }
   }

@@ -1,6 +1,6 @@
 {
   "name": "wreckworks",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "description": "Wreckworks: build, drive, fly and wreck vehicles, with peer-to-peer multiplayer.",
   "main": "desktop/main.js",
   "scripts": {
